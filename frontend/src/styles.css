@@ -16,6 +16,7 @@ h2{font-size:20px;margin-bottom:5px}
 .muted{color:#758179;line-height:1.55;margin-bottom:0}
 .eyebrow{font-size:10px;font-weight:700;letter-spacing:.14em;color:#52825f;margin-bottom:10px}
 .page-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px}
+.heading-actions{display:flex;gap:10px;align-items:center}
 .button{border:0;border-radius:12px;padding:13px 17px;display:inline-flex;align-items:center;justify-content:center;gap:9px;font-weight:700;transition:transform .15s,background .15s;min-height:48px}
 .button:active{transform:scale(.98)}.button:disabled{opacity:.55;cursor:not-allowed}
 .primary{background:#1f6b45;color:white}.primary:hover{background:#185737}
@@ -66,6 +67,27 @@ textarea{resize:vertical;line-height:1.5}.optional{color:#8a958d;font-weight:400
 .auth-links{display:grid;justify-items:center;gap:12px;margin-top:18px}
 .text-button{background:none;border:0;color:#34764e;font-size:13px;font-weight:600}
 .auth-foot{color:#8a968e;font-size:12px;margin:22px 0 0}.notice{background:#edf6ef;color:#28704b;padding:12px;border-radius:9px;font-size:13px;line-height:1.5}
+.admin-page{max-width:1060px;margin:0 auto}
+.admin-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:26px}
+.admin-heading h1{display:flex;align-items:center;gap:10px}
+.admin-heading h1 svg{color:#28704b;flex:none}
+.admin-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.admin-stats article{background:#fff;border:1px solid #e7ede7;border-radius:14px;padding:16px;display:grid;gap:8px}
+.admin-stats article span{font-size:12px;color:#758179}.admin-stats article strong{font:700 26px Manrope,"Segoe UI",sans-serif;color:#1f6b45}
+.admin-filters{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:12px;background:#fff;border:1px solid #e7ede7;border-radius:14px;padding:16px;margin-bottom:20px}
+.admin-filters label{min-width:0}.admin-filters select{min-width:0}
+.admin-section{background:#fff;border:1px solid #e7ede7;border-radius:15px;margin-top:18px;overflow:hidden}
+.admin-section-heading{padding:18px 18px 12px}.admin-section-heading h2{margin-bottom:4px}.admin-section-heading .muted{font-size:12px}
+.admin-table-wrap{overflow:auto;width:100%}
+.admin-table{border-collapse:collapse;width:100%;min-width:680px;text-align:left;font-size:12px}
+.admin-table th,.admin-table td{padding:12px 16px;border-top:1px solid #edf1ed;vertical-align:top}
+.admin-table th{color:#718077;font-size:10px;text-transform:uppercase;letter-spacing:.07em;background:#fafbfa;white-space:nowrap}
+.admin-table td{color:#35453a}.admin-table td small{display:block;color:#879188;margin-top:4px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admin-table .status{display:inline-block}
+.admin-empty{text-align:center!important;color:#879188!important;padding:24px!important}
+.admin-pagination{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-top:1px solid #edf1ed;color:#758179;font-size:12px}
+.admin-pagination>div{display:flex;gap:7px}.admin-pagination .icon-button{width:34px;height:34px}
+.admin-loading{color:#758179;padding:18px 0}.admin-error{background:#fff0ed;color:#9c3e2f;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px}
 
 @media(max-width:650px){
   .topbar{height:58px;padding:0 18px}.content{padding:28px 18px 104px}
@@ -73,9 +95,37 @@ textarea{resize:vertical;line-height:1.5}.optional{color:#8a958d;font-weight:400
   .report-card{padding:14px 12px;gap:11px}.report-icon{width:40px;height:40px}.card-title-row strong{font-size:14px;max-width:180px}.status{font-size:10px;padding:5px 7px}
   .form-card{padding:18px;margin-top:22px}.inline-fields{grid-template-columns:1fr 1fr}.inline-fields button{grid-column:1/-1}
   .detail-heading{display:block}.detail-heading>.status{display:inline-block;margin-top:12px}
+  .heading-actions{gap:7px}.heading-actions .button{padding:11px 12px;font-size:12px}
+  .admin-heading{display:block}.admin-heading>.button{margin-top:14px}.admin-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.admin-stats article{padding:12px}.admin-stats article strong{font-size:23px}
+  .admin-filters{grid-template-columns:1fr;padding:13px}.admin-filters .button{width:100%}.admin-section{margin-top:14px}.admin-section-heading{padding:15px 14px 10px}.admin-table th,.admin-table td{padding:11px 12px}.admin-pagination{padding:10px 12px}
   .pdf-panel{flex-wrap:wrap}.pdf-panel>div:nth-child(2){min-width:calc(100% - 60px)}.pdf-panel>.button{width:100%}
   .bottom-nav{position:fixed;bottom:0;left:0;right:0;height:68px;background:#fff;border-top:1px solid #e8eee8;display:flex;align-items:center;justify-content:space-around;padding-bottom:env(safe-area-inset-bottom);z-index:4}
   .bottom-nav button{background:none;border:0;color:#89948c;display:grid;justify-items:center;gap:3px;font-size:10px;padding:6px 16px}.bottom-nav button.active{color:#28704b;font-weight:700}
   .toast{bottom:82px;right:16px}
   .auth-card{padding:28px 22px}.auth-page>.brand-mark{top:22px;left:20px}
+  .report-card,.report-card-copy,.card-title-row,.detail-heading>div{min-width:0}
+  .card-title-row strong{min-width:0;flex:1}
+  .admin-table-wrap{overflow:visible}
+  .admin-table{display:block;min-width:0}
+  .admin-table thead{display:none}
+  .admin-table tbody,.admin-table tbody tr{display:block;width:100%}
+  .admin-table tbody tr{padding:9px 14px;border-top:1px solid #edf1ed}
+  .admin-table td{display:grid;grid-template-columns:minmax(76px,32%) minmax(0,1fr);gap:8px;padding:7px 0;border:0;overflow-wrap:anywhere}
+  .admin-table td::before{content:attr(data-label);font-size:10px;font-weight:700;color:#718077;text-transform:uppercase;letter-spacing:.04em}
+  .admin-table td small{max-width:none;white-space:normal;overflow-wrap:anywhere}
+  .admin-table td.admin-empty{display:block;text-align:center;padding:12px!important}
+  .admin-table td.admin-empty::before{display:none}
+  .detail-heading h1,.admin-heading h1{overflow-wrap:anywhere}
+}
+
+@media(max-width:380px){
+  .topbar{padding:0 14px}.content{padding-left:14px;padding-right:14px}
+  .brand-mark{gap:7px;font-size:11px;letter-spacing:.04em}.brand-mark.compact{font-size:10px}
+  .auth-page{padding-left:14px;padding-right:14px}.auth-page>.brand-mark{left:14px}
+  .auth-card{padding:24px 18px}
+  .form-card{padding:15px}.photo-pair{padding:10px}.pair-tiles{gap:7px}.photo-tile{padding:10px}
+  .photo-action{font-size:11px}.admin-heading h1{font-size:25px}
+  .admin-section-heading{padding-left:12px;padding-right:12px}
+  .admin-pagination{padding-left:10px;padding-right:10px}
+  .bottom-nav button{padding-left:12px;padding-right:12px}
 }

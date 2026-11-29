@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import csv
+from io import StringIO
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
+from app.application.admin_use_cases import (
+    AdminAuthorization,
+    ExportAdminReportsUseCase,
+    GetAdminDashboardUseCase,
+)
 from app.application.use_cases import (
     AuthenticateUserUseCase,
     CreateClientUseCase,
@@ -130,6 +137,16 @@ def user_output(user) -> dict:
     }
 
 
+def admin_user_output(user_id: UUID, session: Session) -> dict:
+    user = repositories(session).get(user_id)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
+    is_admin = AdminAuthorization(
+        repositories(session), settings.admin_email_allowlist
+    ).is_admin(user_id)
+    return {"id": str(user.id), "email": user.email, "is_admin": is_admin}
+
+
 def client_output(client) -> dict:
     return {"id": str(client.id), "name": client.name, "phone": client.phone}
 
@@ -176,6 +193,11 @@ def login(payload: Credentials, session: SessionDep):
         return user_output(user)
     except DomainError as error:
         raise error_response(error) from error
+
+
+@router.get("/auth/me")
+def current_user(user_id: UserIdDep, session: SessionDep):
+    return admin_user_output(user_id, session)
 
 
 @router.post("/auth/forgot")
@@ -308,6 +330,145 @@ def generate_pdf(report_id: UUID, user_id: UserIdDep, session: SessionDep):
 @router.get("/health")
 def health():
     return {"status": "ok"}
+
+
+def admin_report_output(report) -> dict:
+    return {
+        "id": str(report.id),
+        "user_id": str(report.user_id),
+        "user_email": report.user_email,
+        "client_id": str(report.client_id),
+        "client_name": report.client_name,
+        "client_phone": report.client_phone,
+        "title": report.title,
+        "description": report.description,
+        "status": report.status,
+        "created_at": report.created_at.isoformat(),
+        "completed_at": report.completed_at.isoformat() if report.completed_at else None,
+        "photo_count": report.photo_count,
+    }
+
+
+@router.get("/admin/overview")
+def admin_overview(
+    actor_id: UserIdDep,
+    session: SessionDep,
+    user_id: Annotated[UUID | None, Query()] = None,
+    client_id: Annotated[UUID | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+):
+    repo = repositories(session)
+    try:
+        overview = GetAdminDashboardUseCase(
+            repo, repo, settings.admin_email_allowlist
+        ).execute(actor_id, user_id, client_id, page, page_size)
+    except DomainError as error:
+        raise error_response(error) from error
+    return {
+        "stats": {
+            "users": overview.stats.users,
+            "clients": overview.stats.clients,
+            "reports": overview.stats.reports,
+            "drafts": overview.stats.drafts,
+            "completed": overview.stats.completed,
+        },
+        "users": [
+            {
+                "id": str(user.id),
+                "email": user.email,
+                "client_count": user.client_count,
+                "report_count": user.report_count,
+            }
+            for user in overview.users
+        ],
+        "clients": [
+            {
+                "id": str(client.id),
+                "user_id": str(client.user_id),
+                "user_email": client.user_email,
+                "name": client.name,
+                "phone": client.phone,
+                "report_count": client.report_count,
+            }
+            for client in overview.clients
+        ],
+        "reports": [admin_report_output(report) for report in overview.reports],
+        "total_reports": overview.total_reports,
+        "page": overview.page,
+        "page_size": overview.page_size,
+    }
+
+
+def _csv_safe(value) -> str:
+    text = "" if value is None else str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def _admin_csv_rows(reports):
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+
+    def row(values):
+        writer.writerow([_csv_safe(value) for value in values])
+        content = output.getvalue()
+        output.seek(0)
+        output.truncate(0)
+        return content
+
+    yield "\ufeff"
+    yield row(
+        (
+            "ID do prestador",
+            "E-mail do prestador",
+            "Cliente",
+            "Telefone do cliente",
+            "Serviço",
+            "Descrição",
+            "Status",
+            "Criado em",
+            "Concluído em",
+            "Fotos",
+        )
+    )
+    for report in reports:
+        yield row(
+            (
+                report.user_id,
+                report.user_email,
+                report.client_name,
+                report.client_phone,
+                report.title,
+                report.description,
+                report.status,
+                report.created_at.isoformat(),
+                report.completed_at.isoformat() if report.completed_at else "",
+                report.photo_count,
+            )
+        )
+
+
+@router.get("/admin/reports.csv")
+def export_admin_reports(
+    actor_id: UserIdDep,
+    session: SessionDep,
+    user_id: Annotated[UUID | None, Query()] = None,
+    client_id: Annotated[UUID | None, Query()] = None,
+):
+    repo = repositories(session)
+    try:
+        reports = ExportAdminReportsUseCase(
+            repo, repo, settings.admin_email_allowlist
+        ).execute(actor_id, user_id, client_id)
+    except DomainError as error:
+        raise error_response(error) from error
+    return StreamingResponse(
+        _admin_csv_rows(reports),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="relatorios-verde.csv"'},
+    )
 
 
 app.include_router(router)

@@ -14,6 +14,44 @@ export type Report = {
   created_at: string;
   pairs: Pair[];
 };
+export type AdminUser = {
+  id: string;
+  email: string;
+  client_count: number;
+  report_count: number;
+};
+export type AdminClient = {
+  id: string;
+  user_id: string;
+  user_email: string;
+  name: string;
+  phone: string | null;
+  report_count: number;
+};
+export type AdminReport = {
+  id: string;
+  user_id: string;
+  user_email: string;
+  client_id: string;
+  client_name: string;
+  client_phone: string | null;
+  title: string;
+  description: string;
+  status: "draft" | "completed";
+  created_at: string;
+  completed_at: string | null;
+  photo_count: number;
+};
+export type AdminOverview = {
+  stats: { users: number; clients: number; reports: number; drafts: number; completed: number };
+  users: AdminUser[];
+  clients: AdminClient[];
+  reports: AdminReport[];
+  total_reports: number;
+  page: number;
+  page_size: number;
+};
+export type AdminFilters = { user_id?: string; client_id?: string; page?: number; page_size?: number };
 
 const tokenKey = "verde.access-token";
 const apiBase = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
@@ -33,6 +71,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  currentUser: () => request<{ id: string; email: string; is_admin: boolean }>("/auth/me"),
   async login(email: string, password: string) {
     const data = await request<{ access_token: string }>("/auth/login", {
       method: "POST",
@@ -64,6 +103,26 @@ export const api = {
       body: JSON.stringify({ client_id, title, description }),
     }),
   report: (id: string) => request<Report>(`/reports/${id}`),
+  adminOverview: (filters: AdminFilters = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== "") query.set(key, String(value));
+    });
+    return request<AdminOverview>(`/admin/overview?${query.toString()}`);
+  },
+  async exportAdminReports(filters: AdminFilters = {}) {
+    const query = new URLSearchParams();
+    if (filters.user_id) query.set("user_id", filters.user_id);
+    if (filters.client_id) query.set("client_id", filters.client_id);
+    const response = await fetch(`${apiBase}/api/admin/reports.csv?${query.toString()}`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.detail ?? "Não foi possível exportar os relatórios.");
+    }
+    return response.blob();
+  },
   async photo(reportId: string, photoId: string) {
     const response = await fetch(`${apiBase}/api/reports/${reportId}/photos/${photoId}`, {
       headers: { Authorization: `Bearer ${getToken()}` },

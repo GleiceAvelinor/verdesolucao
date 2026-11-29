@@ -37,6 +37,8 @@ Abra `http://localhost:5173`. A API fica em `http://localhost:8000` e a document
 
 As variáveis usam o prefixo `VERDE_` (por exemplo, `VERDE_DATABASE_URL`, `VERDE_JWT_SECRET` e `VERDE_CORS_ORIGINS`). O padrão usa SQLite e armazenamento local. Configure segredos fortes e credenciais próprias antes de publicar.
 
+O painel administrativo é somente leitura e protegido no backend por uma allowlist. Defina `VERDE_ADMIN_EMAILS` com um ou mais e-mails separados por vírgula; somente contas cadastradas com esses endereços terão acesso. O painel mostra cadastros, clientes e metadados dos relatórios, permite filtrar por prestador/cliente e exportar CSV; não expõe fotos nem PDFs. Em produção, configure essa variável diretamente no provedor de hospedagem.
+
 ## Publicação (Vercel + Render + Supabase + Resend)
 
 Os arquivos `frontend/vercel.json` e `backend/render.yaml` preparam o frontend estático e a API. Para manter dados entre reinicializações, a produção exige PostgreSQL, storage compatível com S3 e e-mail transacional; a API recusa iniciar em produção se essas configurações estiverem ausentes. Use Supabase para PostgreSQL e Storage, e Resend para recuperação por e-mail.

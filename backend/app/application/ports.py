@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import BinaryIO, Callable
+from typing import BinaryIO, Callable, Iterator
 from uuid import UUID
 
+from app.application.admin_dtos import AdminDashboard, AdminReportRow
 from app.domain.entities import Client, ReportPhoto, ServiceReport, User
 
 
@@ -41,6 +42,22 @@ class ReportRepository(ABC):
 
     @abstractmethod
     def save_report(self, report: ServiceReport) -> None: ...
+
+
+class AdminReportRepository(ABC):
+    @abstractmethod
+    def get_admin_dashboard(
+        self,
+        user_id: UUID | None,
+        client_id: UUID | None,
+        page: int,
+        page_size: int,
+    ) -> AdminDashboard: ...
+
+    @abstractmethod
+    def stream_admin_reports(
+        self, user_id: UUID | None, client_id: UUID | None
+    ) -> Iterator[AdminReportRow]: ...
 
 
 class PhotoRepository(ABC):

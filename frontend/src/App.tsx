@@ -1,8 +1,9 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, FileText, Leaf, LogOut, Plus, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, FileText, LayoutDashboard, Leaf, LogOut, Plus, X } from "lucide-react";
 import { api, Client, getToken, Report } from "./api";
+import AdminPanel from "./AdminPanel";
 
-type Screen = "auth" | "list" | "new" | "detail";
+type Screen = "auth" | "list" | "new" | "detail" | "admin";
 type PhotoSelection = { pair_index: number; before?: File; after?: File };
 
 export default function App() {
@@ -13,6 +14,7 @@ export default function App() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [clients, setClients] = useState<Client[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [reports, setReports] = useState<Report[]>([]);
   const [selected, setSelected] = useState<Report | null>(null);
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
@@ -27,9 +29,19 @@ export default function App() {
   const [notice, setNotice] = useState("");
 
   async function loadDashboard() {
-    const [clientData, reportData] = await Promise.all([api.clients(), api.reports()]);
+    const [clientData, reportData, currentUser] = await Promise.all([
+      api.clients(),
+      api.reports(),
+      api.currentUser(),
+    ]);
     setClients(clientData);
     setReports(reportData);
+    setIsAdmin(currentUser.is_admin);
+  }
+
+  function openAdmin() {
+    setError("");
+    setScreen("admin");
   }
 
   useEffect(() => {
@@ -261,7 +273,7 @@ export default function App() {
     <main className="app-shell">
       {screen === "auth" ? (
         <section className="auth-page">
-          <div className="brand-mark"><Leaf size={24} /><span>VERDE <b>SOLUÇÕES</b></span></div>
+          <div className="brand-mark"><Leaf size={24} /><span><b>JI JARDINAGEM & PAISAGISMO</b></span></div>
           <div className="auth-card">
             <p className="eyebrow">RELATÓRIOS DE CAMPO</p>
             <h1>{authMode === "forgot" ? "Recuperar acesso" : authMode === "reset" ? "Definir nova senha" : authMode === "register" ? "Criar sua conta" : "Bom te ver por aqui"}</h1>
@@ -284,12 +296,12 @@ export default function App() {
       ) : (
         <>
           <header className="topbar">
-            <div className="brand-mark compact"><Leaf size={21} /><span>VERDE <b>SOLUÇÕES</b></span></div>
-            <button className="icon-button" aria-label="Sair" onClick={() => { api.logout(); setScreen("auth"); }}><LogOut size={19} /></button>
+            <div className="brand-mark compact"><Leaf size={21} /><span>JI JARDINAGEM <b>SOLUÇÕES</b></span></div>
+            <button className="icon-button" aria-label="Sair" onClick={() => { api.logout(); setIsAdmin(false); setScreen("auth"); }}><LogOut size={19} /></button>
           </header>
           <div className="content">
             {screen === "list" && <>
-              <div className="page-heading"><div><p className="eyebrow">SEU TRABALHO, EM BOAS MÃOS</p><h1>Relatórios</h1><p className="muted">Acompanhe os serviços realizados.</p></div><button className="button primary desktop-only" onClick={() => setScreen("new")}><Plus size={18} /> Novo relatório</button></div>
+              <div className="page-heading"><div><p className="eyebrow">SEU TRABALHO, EM BOAS MÃOS</p><h1>Relatórios</h1><p className="muted">Acompanhe os serviços realizados.</p></div><div className="heading-actions">{isAdmin && <button className="button secondary desktop-only" onClick={openAdmin}><LayoutDashboard size={18} /> Painel admin</button>}<button className="button primary desktop-only" onClick={() => setScreen("new")}><Plus size={18} /> Novo relatório</button></div></div>
               <button className="button primary full mobile-only" onClick={() => setScreen("new")}><Plus size={18} /> Novo relatório</button>
               {reports.length === 0 ? <div className="empty"><div className="empty-icon"><FileText /></div><h2>Comece pelo primeiro serviço</h2><p>Crie um relatório e registre o antes e depois do seu trabalho.</p><button className="button primary" onClick={() => setScreen("new")}>Criar relatório <ArrowRight size={18} /></button></div> :
                 <div className="report-list">{reports.map((report) => <button className="report-card" key={report.id} onClick={() => openReport(report)}>
@@ -331,10 +343,11 @@ export default function App() {
               <div className="pdf-panel"><div className="pdf-icon"><FileText /></div><div><strong>{selected.status === "completed" ? "Relatório concluído" : "Pronto para gerar o PDF?"}</strong><p>{selected.status === "completed" ? "Seu PDF está pronto para baixar ou compartilhar." : "É necessário pelo menos um par completo de fotos."}</p></div><button className="button primary" onClick={downloadPdf} disabled={loading}>{loading ? "Gerando..." : selected.status === "completed" ? "Baixar PDF" : "Gerar PDF"} <ArrowRight size={17} /></button></div>
               {selected.status === "completed" && <button className="button whatsapp full" onClick={sharePdf} disabled={loading}>Compartilhar PDF pelo WhatsApp</button>}
             </section>}
+            {screen === "admin" && isAdmin && <AdminPanel onBack={() => { setScreen("list"); loadDashboard().catch((e: Error) => setError(e.message)); }} />}
             {error && <div role="alert" className="toast error">{error}<button onClick={() => setError("")}><X size={16} /></button></div>}
             {notice && <div role="status" className="toast">{notice}<button onClick={() => setNotice("")}><X size={16} /></button></div>}
           </div>
-          <nav className="bottom-nav"><button onClick={() => setScreen("list")} className={screen === "list" ? "active" : ""}><FileText size={20} />Relatórios</button><button onClick={() => setScreen("new")} className={screen === "new" ? "active" : ""}><Plus size={20} />Novo</button></nav>
+          <nav className="bottom-nav"><button onClick={() => setScreen("list")} className={screen === "list" ? "active" : ""}><FileText size={20} />Relatórios</button><button onClick={() => setScreen("new")} className={screen === "new" ? "active" : ""}><Plus size={20} />Novo</button>{isAdmin && <button onClick={openAdmin} className={screen === "admin" ? "active" : ""}><LayoutDashboard size={20} />Admin</button>}</nav>
         </>
       )}
     </main>

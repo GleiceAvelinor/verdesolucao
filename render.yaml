@@ -34,3 +34,5 @@ services:
         sync: false
       - key: VERDE_CORS_ORIGINS
         sync: false
+      - key: VERDE_ADMIN_EMAILS
+        sync: false

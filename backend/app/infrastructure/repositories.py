@@ -1,8 +1,15 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.application.admin_dtos import (
+    AdminClientRow,
+    AdminDashboard,
+    AdminReportRow,
+    AdminStats,
+    AdminUserRow,
+)
 from app.domain.entities import Client, PhotoStage, ReportPhoto, ReportStatus, ServiceReport, User
 from app.infrastructure.models import ClientModel, PhotoModel, ReportModel, UserModel
 
@@ -141,3 +148,163 @@ class Repositories:
 
     def rollback(self) -> None:
         self.session.rollback()
+
+    def get_admin_dashboard(
+        self,
+        user_id: UUID | None,
+        client_id: UUID | None,
+        page: int,
+        page_size: int,
+    ) -> AdminDashboard:
+        report_filters = self._admin_report_filters(user_id, client_id)
+        total_users = self.session.scalar(select(func.count(UserModel.id))) or 0
+        stats = AdminStats(
+            users=total_users or 0,
+            clients=self.session.scalar(select(func.count(ClientModel.id))) or 0,
+            reports=self.session.scalar(select(func.count(ReportModel.id))) or 0,
+            drafts=self.session.scalar(
+                select(func.count(ReportModel.id)).where(ReportModel.status == "draft")
+            )
+            or 0,
+            completed=self.session.scalar(
+                select(func.count(ReportModel.id)).where(ReportModel.status == "completed")
+            )
+            or 0,
+        )
+
+        client_counts = (
+            select(ClientModel.user_id, func.count(ClientModel.id).label("client_count"))
+            .group_by(ClientModel.user_id)
+            .subquery()
+        )
+        report_counts = (
+            select(ReportModel.user_id, func.count(ReportModel.id).label("report_count"))
+            .group_by(ReportModel.user_id)
+            .subquery()
+        )
+        user_rows = self.session.execute(
+            select(
+                UserModel.id,
+                UserModel.email,
+                func.coalesce(client_counts.c.client_count, 0),
+                func.coalesce(report_counts.c.report_count, 0),
+            )
+            .outerjoin(client_counts, client_counts.c.user_id == UserModel.id)
+            .outerjoin(report_counts, report_counts.c.user_id == UserModel.id)
+            .order_by(UserModel.email)
+        ).all()
+        users = [
+            AdminUserRow(UUID(row[0]), row[1], row[2], row[3])
+            for row in user_rows
+        ]
+
+        client_rows = self.session.execute(
+            select(
+                ClientModel.id,
+                ClientModel.user_id,
+                UserModel.email,
+                ClientModel.name,
+                ClientModel.phone,
+                func.count(ReportModel.id),
+            )
+            .join(UserModel, UserModel.id == ClientModel.user_id)
+            .outerjoin(ReportModel, ReportModel.client_id == ClientModel.id)
+            .group_by(
+                ClientModel.id,
+                ClientModel.user_id,
+                UserModel.email,
+                ClientModel.name,
+                ClientModel.phone,
+            )
+            .order_by(ClientModel.name)
+        ).all()
+        clients = [
+            AdminClientRow(
+                UUID(row[0]), UUID(row[1]), row[2], row[3], row[4], row[5]
+            )
+            for row in client_rows
+        ]
+
+        total_reports = self.session.scalar(
+            select(func.count(ReportModel.id)).where(*report_filters)
+        ) or 0
+        report_statement = self._admin_report_statement(report_filters).offset(
+            (page - 1) * page_size
+        ).limit(page_size)
+        reports = [
+            self._to_admin_report(row)
+            for row in self.session.execute(report_statement).all()
+        ]
+        return AdminDashboard(stats, users, clients, reports, total_reports, page, page_size)
+
+    def stream_admin_reports(
+        self, user_id: UUID | None, client_id: UUID | None
+    ):
+        statement = self._admin_report_statement(
+            self._admin_report_filters(user_id, client_id)
+        ).execution_options(yield_per=250)
+        for row in self.session.execute(statement):
+            yield self._to_admin_report(row)
+
+    @staticmethod
+    def _admin_report_filters(user_id: UUID | None, client_id: UUID | None):
+        filters = []
+        if user_id is not None:
+            filters.append(ReportModel.user_id == str(user_id))
+        if client_id is not None:
+            filters.append(ReportModel.client_id == str(client_id))
+        return filters
+
+    @staticmethod
+    def _admin_report_statement(filters):
+        return (
+            select(
+                ReportModel.id,
+                ReportModel.user_id,
+                UserModel.email,
+                ReportModel.client_id,
+                ClientModel.name,
+                ClientModel.phone,
+                ReportModel.title,
+                ReportModel.description,
+                ReportModel.status,
+                ReportModel.created_at,
+                ReportModel.completed_at,
+                func.count(PhotoModel.id),
+            )
+            .join(UserModel, UserModel.id == ReportModel.user_id)
+            .join(ClientModel, ClientModel.id == ReportModel.client_id)
+            .outerjoin(PhotoModel, PhotoModel.report_id == ReportModel.id)
+            .where(*filters)
+            .group_by(
+                ReportModel.id,
+                ReportModel.user_id,
+                UserModel.email,
+                ReportModel.client_id,
+                ClientModel.name,
+                ClientModel.phone,
+                ReportModel.title,
+                ReportModel.description,
+                ReportModel.status,
+                ReportModel.created_at,
+                ReportModel.completed_at,
+            )
+            .order_by(ReportModel.created_at.desc(), ReportModel.id.desc())
+        )
+
+    @staticmethod
+    def _to_admin_report(row) -> AdminReportRow:
+        return AdminReportRow(
+            UUID(row[0]),
+            UUID(row[1]),
+            row[2],
+            UUID(row[3]),
+            row[4],
+            row[5],
+            row[6],
+            row[7],
+            row[8],
+            row[9],
+            row[10],
+            row[11],
+        )

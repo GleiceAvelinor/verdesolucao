@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     email_from: str = ""
     frontend_url: str = "http://localhost:5173"
     cors_origins: str = "http://localhost:5173"
+    admin_emails: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="VERDE_")
 
@@ -38,7 +39,17 @@ class Settings(BaseSettings):
             raise ValueError("Production requires the public frontend URL and CORS origin.")
         if any(origin.strip().startswith("http://localhost") for origin in self.cors_origins.split(",")):
             raise ValueError("Production CORS origins must not include localhost.")
+        if not self.admin_email_allowlist:
+            raise ValueError("Production requires at least one VERDE_ADMIN_EMAILS address.")
         return self
+
+    @property
+    def admin_email_allowlist(self) -> frozenset[str]:
+        return frozenset(
+            email.strip().lower()
+            for email in self.admin_emails.split(",")
+            if email.strip()
+        )
 
 
 settings = Settings()

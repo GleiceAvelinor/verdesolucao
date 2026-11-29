@@ -1,19 +1,39 @@
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Callable
+from xml.sax.saxutils import escape
 
 from PIL import Image, ImageOps
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+from reportlab.platypus import (
+    Flowable,
+    KeepTogether,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 import boto3
+import reportlab
 from botocore.config import Config
 
 from app.application.ports import ImageProcessor, PdfGenerator, StorageGateway
-from app.domain.entities import ServiceReport
+from app.domain.entities import Client, ReportPhoto, ServiceReport
 from app.domain.errors import ValidationError
 from app.infrastructure.config import settings
+
+_FONT_DIR = Path(reportlab.__file__).resolve().parent / "fonts"
+_FONT_REGULAR = "VerdeSans"
+_FONT_BOLD = "VerdeSans-Bold"
+pdfmetrics.registerFont(TTFont(_FONT_REGULAR, str(_FONT_DIR / "Vera.ttf")))
+pdfmetrics.registerFont(TTFont(_FONT_BOLD, str(_FONT_DIR / "VeraBd.ttf")))
 
 
 class LocalStorage(StorageGateway):
@@ -95,90 +115,295 @@ class PillowImageProcessor(ImageProcessor):
 
 
 class ReportLabPdfGenerator(PdfGenerator):
-    def generate(self, report, client, read_photo: Callable[[str], bytes]) -> bytes:
+    def generate(
+        self, report: ServiceReport, client: Client, read_photo: Callable[[str], bytes]
+    ) -> bytes:
         output = BytesIO()
-        pdf = canvas.Canvas(output, pagesize=A4)
-        width, height = A4
         margin = 42
+        document = SimpleDocTemplate(
+            output,
+            pagesize=A4,
+            leftMargin=margin,
+            rightMargin=margin,
+            topMargin=92,
+            bottomMargin=54,
+            title=f"Relatório de Serviço - {report.title}",
+            author="Verde Soluções",
+        )
+        base_styles = getSampleStyleSheet()
+        body_style = ParagraphStyle(
+            "ReportBody",
+            parent=base_styles["BodyText"],
+            fontName=_FONT_REGULAR,
+            fontSize=9,
+            leading=13,
+            textColor=colors.HexColor("#26352B"),
+            spaceAfter=0,
+        )
+        section_style = ParagraphStyle(
+            "ReportSection",
+            parent=base_styles["Heading2"],
+            fontName=_FONT_BOLD,
+            fontSize=11,
+            leading=14,
+            textColor=colors.HexColor("#1B5E20"),
+            spaceBefore=10,
+            spaceAfter=8,
+        )
+        caption_style = ParagraphStyle(
+            "ReportCaption",
+            parent=body_style,
+            fontSize=8,
+            leading=11,
+            textColor=colors.HexColor("#68766C"),
+        )
+        label_style = ParagraphStyle(
+            "ReportPhotoLabel",
+            parent=body_style,
+            fontName=_FONT_BOLD,
+            fontSize=8,
+            leading=10,
+            alignment=1,
+        )
+        client_phone = _display_text(client.phone)
+        client_value = (
+            f'<font name="{_FONT_BOLD}" size="8" color="#526358">CLIENTE</font><br/>'
+            f'<font name="{_FONT_BOLD}" size="12" color="#1B5E20">{_display_text(client.name)}</font>'
+            f'<br/><font size="8" color="#68766C">Telefone: {client_phone}</font>'
+        )
+        location = getattr(client, "address", None) or getattr(report, "location", None)
+        service_table = Table(
+            [
+                [
+                    Paragraph(client_value, body_style),
+                    Paragraph(
+                        f'<font name="{_FONT_BOLD}" size="8" color="#526358">LOCAL / ÁREA</font>'
+                        f'<br/><font size="10">{_display_text(location)}</font>',
+                        body_style,
+                    ),
+                ],
+                [
+                    Paragraph(
+                        f'<font name="{_FONT_BOLD}" size="8" color="#526358">'
+                        "TÍTULO / REFERÊNCIA</font>"
+                        f'<br/><font size="10">{_display_text(report.title)}</font>',
+                        body_style,
+                    ),
+                    "",
+                ],
+                [
+                    Paragraph(
+                        f'<font name="{_FONT_BOLD}" size="8" color="#526358">'
+                        "DESCRIÇÃO DO SERVIÇO EXECUTADO</font>"
+                        f'<br/><br/>{_display_text(report.description)}',
+                        body_style,
+                    ),
+                    "",
+                ],
+            ],
+            colWidths=[document.width / 2] * 2,
+            hAlign="LEFT",
+        )
+        service_table.setStyle(
+            TableStyle(
+                [
+                    ("SPAN", (0, 1), (1, 1)),
+                    ("SPAN", (0, 2), (1, 2)),
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F6FAF7")),
+                    ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#D1E2D5")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#D1E2D5")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 12),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+                    ("TOPPADDING", (0, 0), (-1, -1), 10),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+                ]
+            )
+        )
 
-        def header() -> float:
-            pdf.setFillColor(colors.HexColor("#1f6b45"))
-            pdf.rect(0, height - 90, width, 90, fill=1, stroke=0)
-            pdf.setFillColor(colors.white)
-            pdf.setFont("Helvetica-Bold", 18)
-            pdf.drawString(margin, height - 40, "Verde Soluções")
-            pdf.setFont("Helvetica", 10)
-            pdf.drawString(margin, height - 60, "Relatório de serviço de campo")
-            pdf.setFillColor(colors.HexColor("#18251e"))
-            pdf.setFont("Helvetica-Bold", 15)
-            pdf.drawString(margin, height - 122, report.title)
-            pdf.setFont("Helvetica", 10)
-            pdf.drawString(margin, height - 142, f"Cliente: {client.name}")
-            pdf.drawString(margin, height - 158, report.created_at.strftime("%d/%m/%Y"))
-            return height - 185
-
-        y = header()
-        if report.description:
-            pdf.setFont("Helvetica", 9)
-            for line in _wrap(report.description, 95):
-                if y < 70:
-                    pdf.showPage()
-                    y = header()
-                pdf.drawString(margin, y, line)
-                y -= 13
-            y -= 8
-
+        story = [
+            KeepTogether(
+                [
+                    Paragraph("INFORMAÇÕES DO SERVIÇO", section_style),
+                    service_table,
+                ]
+            ),
+            Paragraph("REGISTROS FOTOGRÁFICOS", section_style),
+        ]
         pairs = [pair for pair in report.pairs if pair.is_complete]
         for pair in pairs:
-            if y < 205:
-                pdf.showPage()
-                y = header()
-            pdf.setFont("Helvetica-Bold", 10)
-            pdf.drawString(margin, y, f"Etapa {pair.pair_index}")
-            y -= 12
-            box_width = (width - 2 * margin - 12) / 2
-            box_height = 142
-            for index, (photo, label) in enumerate(((pair.before, "ANTES"), (pair.after, "DEPOIS"))):
-                x = margin + index * (box_width + 12)
-                pdf.setFillColor(colors.HexColor("#eaf3ed"))
-                pdf.roundRect(x, y - box_height, box_width, box_height, 6, fill=1, stroke=0)
-                pdf.setFillColor(colors.HexColor("#1f6b45"))
-                pdf.setFont("Helvetica-Bold", 8)
-                pdf.drawString(x + 8, y - 14, label)
-                if photo:
-                    image = ImageReader(BytesIO(read_photo(photo.storage_key)))
-                    pdf.drawImage(
-                        image,
-                        x + 7,
-                        y - box_height + 7,
-                        width=box_width - 14,
-                        height=box_height - 27,
-                        preserveAspectRatio=True,
-                        anchor="c",
-                        mask="auto",
-                    )
-            y -= box_height + 20
-        pdf.setFont("Helvetica", 8)
-        pdf.setFillColor(colors.HexColor("#66736b"))
-        pdf.drawString(margin, 28, "Verde Soluções • Relatório gerado digitalmente")
-        pdf.save()
+            gap = 12
+            column_width = (document.width - gap) / 2
+            before, after = pair.before, pair.after
+            photo_table = Table(
+                [
+                    [
+                        Paragraph("ANTES", label_style),
+                        "",
+                        Paragraph("DEPOIS", label_style),
+                    ],
+                    [
+                        _PhotoFrame(before, read_photo, column_width),
+                        "",
+                        _PhotoFrame(after, read_photo, column_width),
+                    ],
+                    [
+                        Paragraph(
+                            f"Legenda: {_display_text(getattr(before, 'caption', None))}",
+                            caption_style,
+                        ),
+                        "",
+                        Paragraph(
+                            f"Legenda: {_display_text(getattr(after, 'caption', None))}",
+                            caption_style,
+                        ),
+                    ],
+                ],
+                colWidths=[column_width, gap, column_width],
+                hAlign="LEFT",
+            )
+            photo_table.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#EEF2EF")),
+                        ("BACKGROUND", (2, 0), (2, 0), colors.HexColor("#E8F5E9")),
+                        ("TEXTCOLOR", (0, 0), (0, 0), colors.HexColor("#526358")),
+                        ("TEXTCOLOR", (2, 0), (2, 0), colors.HexColor("#2E7D32")),
+                        ("BOX", (0, 0), (0, 1), 0.7, colors.HexColor("#D1E2D5")),
+                        ("BOX", (2, 0), (2, 1), 0.7, colors.HexColor("#D1E2D5")),
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("TOPPADDING", (0, 0), (-1, 0), 6),
+                        ("BOTTOMPADDING", (0, 0), (-1, 0), 6),
+                        ("TOPPADDING", (0, 2), (-1, 2), 5),
+                        ("BOTTOMPADDING", (0, 2), (-1, 2), 0),
+                    ]
+                )
+            )
+            story.append(
+                KeepTogether(
+                    [
+                        Paragraph(f"Etapa {pair.pair_index}", section_style),
+                        photo_table,
+                        Spacer(1, 14),
+                    ]
+                )
+            )
+
+        document.build(
+            story,
+            onFirstPage=lambda pdf, doc: _draw_report_page_chrome(pdf, doc, report),
+            onLaterPages=lambda pdf, doc: _draw_report_page_chrome(pdf, doc, report),
+            canvasmaker=_PageNumberCanvas,
+        )
         return output.getvalue()
 
 
-def _wrap(text: str, max_chars: int) -> list[str]:
-    words = text.split()
-    lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = f"{current} {word}".strip()
-        if len(candidate) > max_chars and current:
-            lines.append(current)
-            current = word
+def _display_text(value: object | None) -> str:
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return "—"
+    return "<br/>".join(escape(line) if line else "&nbsp;" for line in text.splitlines())
+
+
+class _PhotoFrame(Flowable):
+    def __init__(
+        self,
+        photo: ReportPhoto | None,
+        read_photo: Callable[[str], bytes],
+        width: float,
+        height: float = 174,
+    ):
+        super().__init__()
+        self.photo = photo
+        self.read_photo = read_photo
+        self.width = width
+        self.height = height
+
+    def wrap(self, available_width: float, available_height: float) -> tuple[float, float]:
+        return min(self.width, available_width), self.height
+
+    def draw(self) -> None:
+        self.canv.saveState()
+        self.canv.setFillColor(colors.white)
+        self.canv.setStrokeColor(colors.HexColor("#D1E2D5"))
+        self.canv.roundRect(0, 0, self.width, self.height, 4, fill=1, stroke=1)
+        if self.photo is None:
+            self.canv.setFillColor(colors.HexColor("#68766C"))
+            self.canv.setFont(_FONT_REGULAR, 10)
+            self.canv.drawCentredString(self.width / 2, self.height / 2, "—")
         else:
-            current = candidate
-    if current:
-        lines.append(current)
-    return lines
+            inset = 7
+            with BytesIO(self.read_photo(self.photo.storage_key)) as image_data:
+                image = ImageReader(image_data)
+                self.canv.drawImage(
+                    image,
+                    inset,
+                    inset,
+                    width=self.width - inset * 2,
+                    height=self.height - inset * 2,
+                    preserveAspectRatio=True,
+                    anchor="c",
+                    mask="auto",
+                )
+        self.canv.restoreState()
+
+
+class _PageNumberCanvas(canvas.Canvas):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._saved_page_states = []
+
+    def showPage(self) -> None:
+        self._saved_page_states.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self) -> None:
+        total_pages = len(self._saved_page_states)
+        for state in self._saved_page_states:
+            self.__dict__.update(state)
+            self.saveState()
+            self.setFillColor(colors.HexColor("#68766C"))
+            self.setFont(_FONT_REGULAR, 8)
+            self.drawRightString(
+                self._pagesize[0] - 42,
+                24,
+                f"Página {self._pageNumber} de {total_pages}",
+            )
+            self.restoreState()
+            canvas.Canvas.showPage(self)
+        canvas.Canvas.save(self)
+
+
+def _draw_report_page_chrome(pdf, document, report: ServiceReport) -> None:
+    width, height = document.pagesize
+    margin = document.leftMargin
+    execution_date = report.completed_at or report.created_at
+    pdf.saveState()
+    pdf.setFillColor(colors.HexColor("#1B5E20"))
+    pdf.setFont(_FONT_BOLD, 17)
+    pdf.drawString(margin, height - 39, "Verde Soluções")
+    pdf.setFillColor(colors.HexColor("#526358"))
+    pdf.setFont(_FONT_REGULAR, 9)
+    pdf.drawString(margin, height - 56, "Relatório de Serviço de Campo")
+    pdf.setFillColor(colors.HexColor("#26352B"))
+    pdf.setFont(_FONT_BOLD, 8)
+    pdf.drawRightString(width - margin, height - 39, f"ID: {report.id}")
+    pdf.setFont(_FONT_REGULAR, 9)
+    pdf.drawRightString(
+        width - margin,
+        height - 56,
+        f"Data: {execution_date.strftime('%d/%m/%Y')}",
+    )
+    pdf.setStrokeColor(colors.HexColor("#D1E2D5"))
+    pdf.setLineWidth(0.8)
+    pdf.line(margin, height - 73, width - margin, height - 73)
+    pdf.line(margin, 40, width - margin, 40)
+    pdf.setFillColor(colors.HexColor("#68766C"))
+    pdf.setFont(_FONT_REGULAR, 8)
+    pdf.drawString(margin, 23, "Verde Soluções • Relatório gerado digitalmente")
+    pdf.restoreState()
 
 
 def create_storage() -> StorageGateway:
