@@ -43,6 +43,16 @@ def register(client: TestClient, email: str) -> str:
         json={"email": email, "password": "secure-password"},
     )
     assert response.status_code == 201
+    assert "access_token" not in response.json()
+    return response.json()["message"]
+
+
+def login(client: TestClient, email: str) -> str:
+    response = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": "secure-password"},
+    )
+    assert response.status_code == 200
     return response.json()["access_token"]
 
 
@@ -68,18 +78,38 @@ def create_report(client: TestClient, token: str, client_name: str, title: str) 
 
 
 def test_admin_can_filter_reports_and_export_safe_csv(admin_client):
-    admin_token = register(admin_client, "admin@example.com")
-    provider_token = register(admin_client, "provider@example.com")
-    client_id = create_report(
-        admin_client, provider_token, "=2+2", "=1+1"
+    admin_registration = register(admin_client, "admin@example.com")
+    assert "liberada" in admin_registration
+    admin_token = login(admin_client, "admin@example.com")
+    provider_registration = register(admin_client, "provider@example.com")
+    assert "aguarde" in provider_registration.casefold()
+
+    pending_login = admin_client.post(
+        "/api/auth/login",
+        json={"email": "provider@example.com", "password": "secure-password"},
     )
-    create_report(admin_client, admin_token, "Cliente comum", "Poda")
+    assert pending_login.status_code == 403
+    assert "aprovação" in pending_login.json()["detail"]
 
     headers = {"Authorization": f"Bearer {admin_token}"}
-    provider_id = admin_client.get(
-        "/api/auth/me",
-        headers={"Authorization": f"Bearer {provider_token}"},
-    ).json()["id"]
+    pending_overview = admin_client.get("/api/admin/overview", headers=headers).json()
+    assert pending_overview["stats"]["pending_users"] == 1
+    provider_id = next(
+        user["id"]
+        for user in pending_overview["users"]
+        if user["email"] == "provider@example.com"
+    )
+    approval = admin_client.post(
+        f"/api/admin/users/{provider_id}/approve",
+        headers=headers,
+    )
+    assert approval.status_code == 200
+    assert approval.json()["is_approved"] is True
+    provider_token = login(admin_client, "provider@example.com")
+
+    client_id = create_report(admin_client, provider_token, "=2+2", "=1+1")
+    create_report(admin_client, admin_token, "Cliente comum", "Poda")
+
     provider_response = admin_client.get(
         "/api/admin/overview",
         headers=headers,
@@ -98,6 +128,7 @@ def test_admin_can_filter_reports_and_export_safe_csv(admin_client):
     data = response.json()
     assert data["total_reports"] == 1
     assert len(data["users"]) == 2
+    assert all(user["is_approved"] for user in data["users"])
     assert len(data["clients"]) == 2
     assert data["reports"][0]["client_id"] == client_id
     assert data["reports"][0]["title"] == "=1+1"
@@ -116,8 +147,26 @@ def test_admin_can_filter_reports_and_export_safe_csv(admin_client):
 
 
 def test_non_admin_cannot_access_admin_overview_or_csv(admin_client):
-    token = register(admin_client, "provider@example.com")
+    register(admin_client, "admin@example.com")
+    admin_token = login(admin_client, "admin@example.com")
+    register(admin_client, "provider@example.com")
+    users = admin_client.get(
+        "/api/admin/overview",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    ).json()["users"]
+    provider_id = next(
+        user["id"] for user in users if user["email"] == "provider@example.com"
+    )
+    admin_client.post(
+        f"/api/admin/users/{provider_id}/approve",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    token = login(admin_client, "provider@example.com")
     headers = {"Authorization": f"Bearer {token}"}
 
     assert admin_client.get("/api/admin/overview", headers=headers).status_code == 403
     assert admin_client.get("/api/admin/reports.csv", headers=headers).status_code == 403
+    assert admin_client.post(
+        f"/api/admin/users/{provider_id}/approve",
+        headers=headers,
+    ).status_code == 403

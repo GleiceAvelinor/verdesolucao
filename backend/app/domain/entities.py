@@ -23,6 +23,7 @@ class User:
     id: UUID
     email: str
     password_hash: str
+    is_approved: bool = True
 
 
 @dataclass(frozen=True)

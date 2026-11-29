@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.application.admin_use_cases import (
     AdminAuthorization,
+    ApproveUserUseCase,
     ExportAdminReportsUseCase,
     GetAdminDashboardUseCase,
 )
@@ -38,13 +39,13 @@ from app.domain.errors import (
     ValidationError,
 )
 from app.infrastructure.config import settings
-from app.infrastructure.database import Base, SessionLocal, engine
+from app.infrastructure.database import SessionLocal, initialize_database
 from app.infrastructure.media import PillowImageProcessor, ReportLabPdfGenerator, storage
 from app.infrastructure.notifications import ConsoleNotifications, ResendNotifications
 from app.infrastructure.repositories import Repositories
 from app.infrastructure.security import security, tokens
 
-Base.metadata.create_all(bind=engine)
+initialize_database()
 app = FastAPI(title="Verde Soluções — Relatórios de Campo", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
@@ -176,9 +177,16 @@ def report_output(report) -> dict:
 def register(payload: Credentials, session: SessionDep):
     repo = repositories(session)
     try:
-        user = RegisterUserUseCase(repo, security).execute(payload.email, payload.password)
+        user = RegisterUserUseCase(
+            repo, security, settings.admin_email_allowlist
+        ).execute(payload.email, payload.password)
         session.commit()
-        return user_output(user)
+        message = (
+            "Conta administrativa liberada. Faça login."
+            if user.is_approved
+            else "Cadastro recebido. Aguarde a aprovação do administrador para acessar."
+        )
+        return {"message": message}
     except DomainError as error:
         session.rollback()
         raise error_response(error) from error
@@ -368,6 +376,7 @@ def admin_overview(
     return {
         "stats": {
             "users": overview.stats.users,
+            "pending_users": overview.stats.pending_users,
             "clients": overview.stats.clients,
             "reports": overview.stats.reports,
             "drafts": overview.stats.drafts,
@@ -377,6 +386,7 @@ def admin_overview(
             {
                 "id": str(user.id),
                 "email": user.email,
+                "is_approved": user.is_approved,
                 "client_count": user.client_count,
                 "report_count": user.report_count,
             }
@@ -398,6 +408,24 @@ def admin_overview(
         "page": overview.page,
         "page_size": overview.page_size,
     }
+
+
+@router.post("/admin/users/{user_id}/approve")
+def approve_admin_user(user_id: UUID, actor_id: UserIdDep, session: SessionDep):
+    repo = repositories(session)
+    try:
+        user = ApproveUserUseCase(
+            repo, settings.admin_email_allowlist
+        ).execute(actor_id, user_id)
+        session.commit()
+        return {
+            "id": str(user.id),
+            "email": user.email,
+            "is_approved": user.is_approved,
+        }
+    except DomainError as error:
+        session.rollback()
+        raise error_response(error) from error
 
 
 def _csv_safe(value) -> str:

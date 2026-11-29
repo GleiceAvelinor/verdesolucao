@@ -18,13 +18,19 @@ from app.application.ports import (
     UserRepository,
 )
 from app.domain.entities import Client, PhotoStage, ReportPhoto, ReportStatus, ServiceReport, User
-from app.domain.errors import AuthenticationError, NotFoundError, ValidationError
+from app.domain.errors import AuthenticationError, ForbiddenError, NotFoundError, ValidationError
 
 
 class RegisterUserUseCase:
-    def __init__(self, users: UserRepository, passwords: PasswordHasher):
+    def __init__(
+        self,
+        users: UserRepository,
+        passwords: PasswordHasher,
+        auto_approved_emails: frozenset[str] = frozenset(),
+    ):
         self.users = users
         self.passwords = passwords
+        self.auto_approved_emails = frozenset(email.lower() for email in auto_approved_emails)
 
     def execute(self, email: str, password: str) -> User:
         email = email.strip().lower()
@@ -32,7 +38,12 @@ class RegisterUserUseCase:
             raise ValidationError("A senha deve ter ao menos 8 caracteres.")
         if self.users.get_by_email(email):
             raise ValidationError("Não foi possível criar a conta com esses dados.")
-        user = User(uuid4(), email, self.passwords.hash(password))
+        user = User(
+            uuid4(),
+            email,
+            self.passwords.hash(password),
+            is_approved=email in self.auto_approved_emails,
+        )
         self.users.add(user)
         return user
 
@@ -47,6 +58,8 @@ class AuthenticateUserUseCase:
         valid = user is not None and self.passwords.verify(user.password_hash, password)
         if not valid or user is None:
             raise AuthenticationError("E-mail ou senha inválidos.")
+        if not user.is_approved:
+            raise ForbiddenError("Sua conta aguarda aprovação do administrador.")
         return user
 
 
@@ -86,7 +99,14 @@ class ResetPasswordUseCase:
         user = self.users.get(user_id)
         if user is None:
             raise ValidationError("Link de recuperação inválido ou expirado.")
-        self.users.add(User(user.id, user.email, self.passwords.hash(password)))
+        self.users.add(
+            User(
+                user.id,
+                user.email,
+                self.passwords.hash(password),
+                is_approved=user.is_approved,
+            )
+        )
 
 
 class CreateClientUseCase:

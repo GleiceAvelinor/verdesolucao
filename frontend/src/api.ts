@@ -17,6 +17,7 @@ export type Report = {
 export type AdminUser = {
   id: string;
   email: string;
+  is_approved: boolean;
   client_count: number;
   report_count: number;
 };
@@ -43,7 +44,7 @@ export type AdminReport = {
   photo_count: number;
 };
 export type AdminOverview = {
-  stats: { users: number; clients: number; reports: number; drafts: number; completed: number };
+  stats: { users: number; pending_users: number; clients: number; reports: number; drafts: number; completed: number };
   users: AdminUser[];
   clients: AdminClient[];
   reports: AdminReport[];
@@ -79,12 +80,11 @@ export const api = {
     });
     localStorage.setItem(tokenKey, data.access_token);
   },
-  async register(email: string, password: string) {
-    const data = await request<{ access_token: string }>("/auth/register", {
+  register(email: string, password: string) {
+    return request<{ message: string }>("/auth/register", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
-    localStorage.setItem(tokenKey, data.access_token);
   },
   forgot: (email: string) =>
     request<{ message: string }>("/auth/forgot", { method: "POST", body: JSON.stringify({ email }) }),
@@ -110,6 +110,11 @@ export const api = {
     });
     return request<AdminOverview>(`/admin/overview?${query.toString()}`);
   },
+  approveAdminUser: (userId: string) =>
+    request<{ id: string; email: string; is_approved: boolean }>(
+      `/admin/users/${userId}/approve`,
+      { method: "POST" },
+    ),
   async exportAdminReports(filters: AdminFilters = {}) {
     const query = new URLSearchParams();
     if (filters.user_id) query.set("user_id", filters.user_id);

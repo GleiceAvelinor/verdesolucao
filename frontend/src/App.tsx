@@ -100,9 +100,13 @@ export default function App() {
         setResetToken("");
         window.history.replaceState({}, "", window.location.pathname);
         setAuthMode("login");
+      } else if (authMode === "register") {
+        const result = await api.register(email, password);
+        setNotice(result.message);
+        setPassword("");
+        setAuthMode("login");
       } else {
-        if (authMode === "register") await api.register(email, password);
-        else await api.login(email, password);
+        await api.login(email, password);
         await loadDashboard();
         setScreen("list");
       }
@@ -284,6 +288,7 @@ export default function App() {
               {authMode !== "forgot" && <label>Senha<input type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required /></label>}
               <button className="button primary full" disabled={loading}>{loading ? "Aguarde..." : authMode === "forgot" ? "Enviar instruções" : authMode === "reset" ? "Atualizar senha" : authMode === "register" ? "Criar conta" : "Entrar"}<ArrowRight size={18} /></button>
             </form>
+            {error && <p role="alert" className="auth-error">{error}</p>}
             {notice && <p className="notice">{notice}</p>}
             <div className="auth-links">
               {authMode === "login" && <button className="text-button" onClick={() => setAuthMode("forgot")}>Esqueci minha senha</button>}

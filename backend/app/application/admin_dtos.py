@@ -6,6 +6,7 @@ from uuid import UUID
 @dataclass(frozen=True)
 class AdminStats:
     users: int
+    pending_users: int
     clients: int
     reports: int
     drafts: int
@@ -16,6 +17,7 @@ class AdminStats:
 class AdminUserRow:
     id: UUID
     email: str
+    is_approved: bool
     client_count: int
     report_count: int
 

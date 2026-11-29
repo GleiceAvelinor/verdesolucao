@@ -1,4 +1,5 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.infrastructure.config import settings
@@ -15,3 +16,19 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 
 class Base(DeclarativeBase):
     pass
+
+
+def initialize_database(bind: Engine = engine) -> None:
+    Base.metadata.create_all(bind=bind)
+    inspector = inspect(bind)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("users")}
+    if "is_approved" not in columns:
+        with bind.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE users "
+                    "ADD COLUMN is_approved BOOLEAN NOT NULL DEFAULT TRUE"
+                )
+            )

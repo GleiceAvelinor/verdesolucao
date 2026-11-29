@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { AdminOverview, api } from "./api";
 
 type Props = { onBack: () => void };
@@ -13,6 +13,7 @@ export default function AdminPanel({ onBack }: Props) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [approvingUserId, setApprovingUserId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -57,6 +58,19 @@ export default function AdminPanel({ onBack }: Props) {
     }
   }
 
+  async function approveUser(userId: string) {
+    setApprovingUserId(userId);
+    setError("");
+    try {
+      await api.approveAdminUser(userId);
+      setRefreshKey((key) => key + 1);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setApprovingUserId(null);
+    }
+  }
+
   return (
     <section className="admin-page">
       <button className="back-button" onClick={onBack}><ArrowLeft size={17} /> Voltar aos relatórios</button>
@@ -75,6 +89,7 @@ export default function AdminPanel({ onBack }: Props) {
       {overview && <>
         <div className="admin-stats">
           <article><span>Prestadores</span><strong>{overview.stats.users}</strong></article>
+          <article><span>Aguardando autorização</span><strong>{overview.stats.pending_users}</strong></article>
           <article><span>Clientes</span><strong>{overview.stats.clients}</strong></article>
           <article><span>Relatórios</span><strong>{overview.stats.reports}</strong></article>
           <article><span>Concluídos</span><strong>{overview.stats.completed}</strong></article>
@@ -149,13 +164,17 @@ export default function AdminPanel({ onBack }: Props) {
         </section>
 
         <section className="admin-section">
-          <div className="admin-section-heading"><div><h2>Contas cadastradas</h2><p className="muted">Visão resumida por prestador.</p></div></div>
+          <div className="admin-section-heading"><div><h2>Contas e autorizações</h2><p className="muted">Novas contas precisam ser autorizadas antes do primeiro acesso.</p></div></div>
           <div className="admin-table-wrap">
             <table className="admin-table">
-              <thead><tr><th>E-mail</th><th>Clientes</th><th>Relatórios</th></tr></thead>
+              <thead><tr><th>E-mail</th><th>Clientes</th><th>Relatórios</th><th>Acesso</th><th>Ação</th></tr></thead>
               <tbody>
                 {overview.users.filter((user) => !userId || user.id === userId).map((user) => <tr key={user.id}>
-                  <td data-label="E-mail">{user.email}</td><td data-label="Clientes">{user.client_count}</td><td data-label="Relatórios">{user.report_count}</td>
+                  <td data-label="E-mail">{user.email}</td>
+                  <td data-label="Clientes">{user.client_count}</td>
+                  <td data-label="Relatórios">{user.report_count}</td>
+                  <td data-label="Acesso"><span className={`status ${user.is_approved ? "completed" : "draft"}`}>{user.is_approved ? "Autorizada" : "Pendente"}</span></td>
+                  <td data-label="Ação">{user.is_approved ? "—" : <button className="button secondary admin-approve" disabled={approvingUserId === user.id} onClick={() => approveUser(user.id)}><Check size={15} />{approvingUserId === user.id ? "Autorizando..." : "Autorizar"}</button>}</td>
                 </tr>)}
               </tbody>
             </table>

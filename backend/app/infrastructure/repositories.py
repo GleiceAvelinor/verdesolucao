@@ -15,7 +15,12 @@ from app.infrastructure.models import ClientModel, PhotoModel, ReportModel, User
 
 
 def to_user(model: UserModel) -> User:
-    return User(UUID(model.id), model.email, model.password_hash)
+    return User(
+        UUID(model.id),
+        model.email,
+        model.password_hash,
+        is_approved=model.is_approved,
+    )
 
 
 def to_client(model: ClientModel) -> Client:
@@ -61,9 +66,17 @@ class Repositories:
     def add(self, user: User) -> None:
         model = self.session.get(UserModel, str(user.id))
         if model is None:
-            self.session.add(UserModel(id=str(user.id), email=user.email, password_hash=user.password_hash))
+            self.session.add(
+                UserModel(
+                    id=str(user.id),
+                    email=user.email,
+                    password_hash=user.password_hash,
+                    is_approved=user.is_approved,
+                )
+            )
         else:
             model.password_hash = user.password_hash
+            model.is_approved = user.is_approved
         self.session.flush()
 
     def add_client(self, client: Client) -> None:
@@ -160,6 +173,10 @@ class Repositories:
         total_users = self.session.scalar(select(func.count(UserModel.id))) or 0
         stats = AdminStats(
             users=total_users or 0,
+            pending_users=self.session.scalar(
+                select(func.count(UserModel.id)).where(UserModel.is_approved.is_(False))
+            )
+            or 0,
             clients=self.session.scalar(select(func.count(ClientModel.id))) or 0,
             reports=self.session.scalar(select(func.count(ReportModel.id))) or 0,
             drafts=self.session.scalar(
@@ -186,6 +203,7 @@ class Repositories:
             select(
                 UserModel.id,
                 UserModel.email,
+                UserModel.is_approved,
                 func.coalesce(client_counts.c.client_count, 0),
                 func.coalesce(report_counts.c.report_count, 0),
             )
@@ -194,7 +212,7 @@ class Repositories:
             .order_by(UserModel.email)
         ).all()
         users = [
-            AdminUserRow(UUID(row[0]), row[1], row[2], row[3])
+            AdminUserRow(UUID(row[0]), row[1], row[2], row[3], row[4])
             for row in user_rows
         ]
 
