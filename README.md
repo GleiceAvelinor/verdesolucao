@@ -9,7 +9,15 @@ MVP mobile-first para registrar serviços com fotos comparativas Antes/Depois e 
 - `backend/app/adapters`: endpoints REST, autenticação HTTP, schemas e mapeamento de erros.
 - `backend/app/infrastructure`: SQLAlchemy/SQLite, armazenamento local, Pillow e ReportLab.
 - `frontend`: aplicação React + TypeScript responsiva, servida por Vite.
-- `backend/tests`: testes unitários de regras de domínio.
+- `backend/tests`: testes de domínio, casos de uso, API administrativa e geração de PDF.
+
+## Funcionalidades
+
+- Cadastro, login e recuperação de acesso (Resend em produção; token no console local).
+- Cadastro e seleção de clientes; criação de relatórios em rascunho.
+- Upload de fotos por etapa, com comparação Antes/Depois e geração de PDF A4.
+- Interface mobile-first; tabelas do painel administrativo se reorganizam em cartões em telas estreitas.
+- Painel administrativo somente leitura, acessível apenas às contas autorizadas em `VERDE_ADMIN_EMAILS`. Permite consultar prestadores, clientes e relatórios, filtrar por prestador/cliente e exportar CSV; não exibe nem exporta fotos ou PDFs.
 
 ## Execução local
 
@@ -37,7 +45,14 @@ Abra `http://localhost:5173`. A API fica em `http://localhost:8000` e a document
 
 As variáveis usam o prefixo `VERDE_` (por exemplo, `VERDE_DATABASE_URL`, `VERDE_JWT_SECRET` e `VERDE_CORS_ORIGINS`). O padrão usa SQLite e armazenamento local. Configure segredos fortes e credenciais próprias antes de publicar.
 
-O painel administrativo é somente leitura e protegido no backend por uma allowlist. Defina `VERDE_ADMIN_EMAILS` com um ou mais e-mails separados por vírgula; somente contas cadastradas com esses endereços terão acesso. O painel mostra cadastros, clientes e metadados dos relatórios, permite filtrar por prestador/cliente e exportar CSV; não expõe fotos nem PDFs. Em produção, configure essa variável diretamente no provedor de hospedagem.
+Para desenvolvimento local, crie `backend/.env` a partir do exemplo, se ainda não existir, e configure `VERDE_ADMIN_EMAILS` com o e-mail de uma conta cadastrada. Para permitir mais de um administrador, separe os endereços por vírgulas. A comparação ignora diferenças entre maiúsculas e minúsculas.
+
+```powershell
+Set-Location backend
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+O backend revalida a allowlist a cada requisição administrativa; esconder o link na interface não concede nem protege acesso por si só. Os endpoints administrativos são `GET /api/admin/overview` e `GET /api/admin/reports.csv`. Em produção, configure `VERDE_ADMIN_EMAILS` diretamente no provedor de hospedagem, nunca no Git.
 
 ## Publicação (Vercel + Render + Supabase + Resend)
 
@@ -46,7 +61,8 @@ Os arquivos `frontend/vercel.json` e `backend/render.yaml` preparam o frontend e
 1. Publique o código em um repositório Git e conecte-o ao Render usando `backend/render.yaml`; conclua as variáveis marcadas `sync: false` no painel. O endpoint S3 do Supabase tem o formato `https://<project-ref>.supabase.co/storage/v1/s3`; use as chaves S3 do bucket privado.
 2. Crie/conecte o projeto Vercel apontando o Root Directory para `frontend`. Configure `VITE_API_URL` com a URL pública do serviço Render.
 3. No Render, configure `VERDE_FRONTEND_URL` com o endereço Vercel e `VERDE_CORS_ORIGINS` com a mesma origem. Configure no Resend um remetente cujo domínio esteja verificado e salve-o em `VERDE_EMAIL_FROM`.
-4. Espere o health check em `/api/health` e teste cadastro, upload, download de PDF e recuperação de senha.
+4. Configure também `VERDE_ADMIN_EMAILS` no Render com os e-mails das contas administrativas cadastradas.
+5. Espere o health check em `/api/health` e teste cadastro, upload, download de PDF, recuperação de senha e acesso ao painel administrativo.
 
 O workspace precisa estar em um repositório remoto para o fluxo Git-based do Render. O plano gratuito pode suspender a API e o banco; conte com cold start e limites de retenção/uso do provedor, ou escolha instâncias pagas para operação contínua. Não coloque credenciais no código nem no Git: use apenas os campos de ambiente dos painéis.
 
@@ -54,6 +70,8 @@ O workspace precisa estar em um repositório remoto para o fluxo Git-based do Re
 
 - Um relatório só é concluído quando existe pelo menos um par completo; pares incompletos não entram no PDF. A geração do PDF precede a persistência de `completed`, para não marcar como concluído se a montagem falhar.
 - Fotos são processadas individualmente, corrigidas pela orientação EXIF e reduzidas para no máximo 1280×1280 em JPEG.
+- O PDF A4 organiza os dados do serviço e os pares Antes/Depois em quadros de proporção preservada; cada par é mantido junto na paginação e o rodapé informa a página atual e o total. A data usa `completed_at`, com fallback para `created_at`.
+- O modelo atual não possui endereço/local nem legenda de foto; esses campos aparecem como `—` no PDF, sem acrescentar regras ou campos ao domínio.
 - Banco e storage não compartilham transação. No upload, falha de persistência desfaz a transação e tenta remover o arquivo gravado.
 - A recuperação responde de modo neutro para e-mails existentes ou não. O adaptador inicial imprime o token no console para desenvolvimento; substitua-o por um provedor de e-mail antes de uso público. O fluxo `/auth/reset` consome o token.
 - Para testar a recuperação localmente, copie o token exibido no terminal e abra `http://localhost:5173/?reset_token=<TOKEN>`.
@@ -62,3 +80,5 @@ O workspace precisa estar em um repositório remoto para o fluxo Git-based do Re
 ## Testes
 
 Na pasta `backend/`: `python -m pytest`.
+
+Na pasta `frontend/`, valide a compilação de produção com `npm run build`.
