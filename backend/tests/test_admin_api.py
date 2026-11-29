@@ -1,8 +1,9 @@
 import csv
-from io import StringIO
+from io import BytesIO, StringIO
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -170,3 +171,90 @@ def test_non_admin_cannot_access_admin_overview_or_csv(admin_client):
         f"/api/admin/users/{provider_id}/approve",
         headers=headers,
     ).status_code == 403
+
+
+def test_report_location_and_photo_captions_round_trip_and_can_be_edited(
+    admin_client, monkeypatch
+):
+    class MemoryStorage:
+        def __init__(self):
+            self.items = {}
+
+        def save(self, key, content):
+            self.items[key] = content
+
+        def read(self, key):
+            return self.items[key]
+
+        def delete(self, key):
+            self.items.pop(key, None)
+
+    storage = MemoryStorage()
+    monkeypatch.setattr(api_module, "storage", storage)
+    register(admin_client, "admin@example.com")
+    token = login(admin_client, "admin@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    client_response = admin_client.post(
+        "/api/clients",
+        headers=headers,
+        json={"name": "Jardim da Ana"},
+    )
+    assert client_response.status_code == 201
+
+    create_response = admin_client.post(
+        "/api/reports",
+        headers=headers,
+        json={
+            "client_id": client_response.json()["id"],
+            "title": "Manutenção",
+            "description": "Poda e limpeza",
+            "location_label": "  Jardim frontal  ",
+        },
+    )
+    assert create_response.status_code == 201
+    report_id = create_response.json()["id"]
+    assert create_response.json()["location_label"] == "Jardim frontal"
+
+    image = BytesIO()
+    Image.new("RGB", (20, 20), "green").save(image, format="JPEG")
+    upload_response = admin_client.post(
+        f"/api/reports/{report_id}/photos",
+        headers=headers,
+        data={
+            "pair_index": "1",
+            "stage": "before",
+            "caption": "Entrada antes",
+        },
+        files={"file": ("entrada.jpg", image.getvalue(), "image/jpeg")},
+    )
+    assert upload_response.status_code == 201
+    photo_id = upload_response.json()["id"]
+    assert upload_response.json()["caption"] == "Entrada antes"
+
+    update_response = admin_client.patch(
+        f"/api/reports/{report_id}",
+        headers=headers,
+        json={
+            "location_label": "Canteiro lateral",
+            "photos": [{"id": photo_id, "caption": "Canteiro lateral antes da poda"}],
+        },
+    )
+    assert update_response.status_code == 200
+    updated = update_response.json()
+    assert updated["location_label"] == "Canteiro lateral"
+    assert updated["pairs"][0]["before"] == {
+        "id": photo_id,
+        "caption": "Canteiro lateral antes da poda",
+    }
+
+    detail_response = admin_client.get(
+        f"/api/reports/{report_id}",
+        headers=headers,
+    )
+    assert detail_response.status_code == 200
+    assert detail_response.json()["pairs"][0]["before"]["caption"] == (
+        "Canteiro lateral antes da poda"
+    )
+    schemas = admin_client.get("/openapi.json").json()["components"]["schemas"]
+    assert "location_label" in schemas["ReportOutput"]["properties"]
+    assert "caption" in schemas["ReportPhotoOutput"]["properties"]

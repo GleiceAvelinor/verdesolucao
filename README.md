@@ -15,7 +15,8 @@ MVP mobile-first para registrar serviços com fotos comparativas Antes/Depois e 
 
 - Cadastro, login e recuperação de acesso (Resend em produção; token no console local); novos cadastros aguardam autorização antes do primeiro login.
 - Cadastro e seleção de clientes; criação de relatórios em rascunho.
-- Upload de fotos por etapa, com comparação Antes/Depois e geração de PDF A4.
+- Campo Local / Área no relatório e legendas por foto, editáveis enquanto o relatório estiver em rascunho.
+- Upload de fotos por etapa, com comparação Antes/Depois e geração de PDF A4 com a logo oficial.
 - Interface mobile-first; tabelas do painel administrativo se reorganizam em cartões em telas estreitas.
 - Painel administrativo acessível apenas às contas em `VERDE_ADMIN_EMAILS`. Permite autorizar novas contas; os dados de clientes e relatórios permanecem somente para consulta, com filtros e exportação CSV. Fotos e PDFs não são exibidos nem exportados.
 
@@ -73,8 +74,8 @@ O workspace precisa estar em um repositório remoto para o fluxo Git-based do Re
 - Um relatório só é concluído quando existe pelo menos um par completo; pares incompletos não entram no PDF. A geração do PDF precede a persistência de `completed`, para não marcar como concluído se a montagem falhar.
 - Novos usuários ficam pendentes até um administrador aprová-los; e-mails da allowlist administrativa são aprovados no cadastro para evitar bloqueio do primeiro administrador. A migração adiciona o estado sem desativar contas existentes.
 - Fotos são processadas individualmente, corrigidas pela orientação EXIF e reduzidas para no máximo 1280×1280 em JPEG.
-- O PDF A4 organiza os dados do serviço e os pares Antes/Depois em quadros de proporção preservada; cada par é mantido junto na paginação e o rodapé informa a página atual e o total. A data usa `completed_at`, com fallback para `created_at`.
-- O modelo atual não possui endereço/local nem legenda de foto; esses campos aparecem como `—` no PDF, sem acrescentar regras ou campos ao domínio.
+- Local / Área e legenda pertencem ao domínio do relatório/foto e são persistidos no banco; migrações adicionam as colunas sem remover os registros existentes.
+- O PDF A4 organiza os dados do serviço e os pares Antes/Depois em quadros de proporção preservada; cada par é mantido junto na paginação e o rodapé informa a página atual e o total. A logo oficial é carregada de `backend/app/infrastructure/assets/logo_ji.jpg` e pode ser omitida sem impedir a geração se o arquivo não estiver disponível. A data usa `completed_at`, com fallback para `created_at`.
 - Banco e storage não compartilham transação. No upload, falha de persistência desfaz a transação e tenta remover o arquivo gravado.
 - A recuperação responde de modo neutro para e-mails existentes ou não. O adaptador inicial imprime o token no console para desenvolvimento; substitua-o por um provedor de e-mail antes de uso público. O fluxo `/auth/reset` consome o token.
 - Para testar a recuperação localmente, copie o token exibido no terminal e abra `http://localhost:5173/?reset_token=<TOKEN>`.

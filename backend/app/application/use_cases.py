@@ -136,12 +136,52 @@ class CreateReportUseCase:
         self.reports = reports
 
     def execute(
-        self, user_id: UUID, client_id: UUID, title: str, description: str
+        self,
+        user_id: UUID,
+        client_id: UUID,
+        title: str,
+        description: str,
+        location_label: str | None = None,
     ) -> ServiceReport:
         if self.clients.get_client_owned(client_id, user_id) is None:
             raise NotFoundError("Cliente não encontrado.")
-        report = ServiceReport.create(user_id, client_id, title, description)
+        report = ServiceReport.create(
+            user_id, client_id, title, description, location_label
+        )
         self.reports.add_report(report)
+        return report
+
+
+class UpdateReportDetailsUseCase:
+    def __init__(
+        self,
+        reports: ReportRepository,
+        photos: PhotoRepository,
+        uow: UnitOfWork,
+    ):
+        self.reports = reports
+        self.photos = photos
+        self.uow = uow
+
+    def execute(
+        self,
+        user_id: UUID,
+        report_id: UUID,
+        location_label: str | None,
+        photo_captions: list[tuple[UUID, str | None]],
+    ) -> ServiceReport:
+        report = self.reports.get_report_owned(report_id, user_id)
+        if report is None:
+            raise NotFoundError("Relatório não encontrado.")
+        report.update_location_label(user_id, location_label)
+        updated_photos = [
+            report.update_photo_caption(user_id, photo_id, caption)
+            for photo_id, caption in photo_captions
+        ]
+        self.reports.save_report(report)
+        for photo in updated_photos:
+            self.photos.save_photo(photo)
+        self.uow.commit()
         return report
 
 
@@ -186,11 +226,19 @@ class UploadReportPhotoUseCase:
         pair_index: int,
         stage: PhotoStage,
         source: BinaryIO,
+        caption: str | None = None,
     ) -> ReportPhoto:
         report = self.reports.get_report_owned(report_id, user_id)
         if report is None:
             raise NotFoundError("Relatório não encontrado.")
-        photo = ReportPhoto(uuid4(), report.id, pair_index, stage, f"photos/{uuid4()}.jpg")
+        photo = ReportPhoto(
+            uuid4(),
+            report.id,
+            pair_index,
+            stage,
+            f"photos/{uuid4()}.jpg",
+            caption=(caption or "").strip() or None,
+        )
         report.add_photo(photo, user_id)
         content = self.image_processor.process(source)
         try:

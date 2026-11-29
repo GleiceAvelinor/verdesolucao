@@ -21,14 +21,23 @@ class Base(DeclarativeBase):
 def initialize_database(bind: Engine = engine) -> None:
     Base.metadata.create_all(bind=bind)
     inspector = inspect(bind)
-    if "users" not in inspector.get_table_names():
-        return
-    columns = {column["name"] for column in inspector.get_columns("users")}
-    if "is_approved" not in columns:
-        with bind.begin() as connection:
-            connection.execute(
-                text(
-                    "ALTER TABLE users "
-                    "ADD COLUMN is_approved BOOLEAN NOT NULL DEFAULT TRUE"
+    tables = set(inspector.get_table_names())
+    migrations = {
+        "users": (
+            "is_approved",
+            "BOOLEAN NOT NULL DEFAULT TRUE",
+        ),
+        "reports": ("location_label", "VARCHAR(160)"),
+        "photos": ("caption", "VARCHAR(240)"),
+    }
+    with bind.begin() as connection:
+        for table, (column, column_type) in migrations.items():
+            if table not in tables:
+                continue
+            columns = {
+                item["name"] for item in inspect(connection).get_columns(table)
+            }
+            if column not in columns:
+                connection.execute(
+                    text(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
                 )
-            )

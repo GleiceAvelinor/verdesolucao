@@ -64,6 +64,9 @@ class PhotoRepository(ABC):
     @abstractmethod
     def add_photo(self, photo: ReportPhoto) -> None: ...
 
+    @abstractmethod
+    def save_photo(self, photo: ReportPhoto) -> None: ...
+
 
 class StorageGateway(ABC):
     @abstractmethod

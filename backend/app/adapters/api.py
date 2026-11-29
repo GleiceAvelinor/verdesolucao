@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime
 from io import StringIO
 from typing import Annotated
 from uuid import UUID
@@ -28,9 +29,10 @@ from app.application.use_cases import (
     ListReportsUseCase,
     RegisterUserUseCase,
     ResetPasswordUseCase,
+    UpdateReportDetailsUseCase,
     UploadReportPhotoUseCase,
 )
-from app.domain.entities import PhotoStage
+from app.domain.entities import PhotoStage, ReportStatus
 from app.domain.errors import (
     AuthenticationError,
     DomainError,
@@ -81,6 +83,48 @@ class ReportInput(BaseModel):
     client_id: UUID
     title: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=2000)
+    location_label: str | None = Field(default=None, max_length=160)
+
+
+class ReportPhotoCaptionInput(BaseModel):
+    id: UUID
+    caption: str | None = Field(default=None, max_length=240)
+
+
+class ReportUpdateInput(BaseModel):
+    location_label: str | None = Field(max_length=160)
+    photos: list[ReportPhotoCaptionInput] = Field(default_factory=list, max_length=100)
+
+
+class ReportPhotoOutput(BaseModel):
+    id: UUID
+    caption: str | None
+
+
+class ReportPairOutput(BaseModel):
+    pair_index: int
+    before: ReportPhotoOutput | None
+    after: ReportPhotoOutput | None
+    complete: bool
+
+
+class ReportOutput(BaseModel):
+    id: UUID
+    client_id: UUID
+    title: str
+    description: str
+    location_label: str | None
+    status: ReportStatus
+    created_at: datetime
+    completed_at: datetime | None
+    pairs: list[ReportPairOutput]
+
+
+class UploadedPhotoOutput(BaseModel):
+    id: UUID
+    pair_index: int
+    stage: PhotoStage
+    caption: str | None
 
 
 def get_session():
@@ -158,14 +202,23 @@ def report_output(report) -> dict:
         "client_id": str(report.client_id),
         "title": report.title,
         "description": report.description,
+        "location_label": report.location_label,
         "status": report.status.value,
         "created_at": report.created_at.isoformat(),
         "completed_at": report.completed_at.isoformat() if report.completed_at else None,
         "pairs": [
             {
                 "pair_index": pair.pair_index,
-                "before": str(pair.before.id) if pair.before else None,
-                "after": str(pair.after.id) if pair.after else None,
+                "before": (
+                    {"id": str(pair.before.id), "caption": pair.before.caption}
+                    if pair.before
+                    else None
+                ),
+                "after": (
+                    {"id": str(pair.after.id), "caption": pair.after.caption}
+                    if pair.after
+                    else None
+                ),
                 "complete": pair.is_complete,
             }
             for pair in report.pairs
@@ -248,17 +301,21 @@ def create_client(payload: ClientInput, user_id: UserIdDep, session: SessionDep)
         raise error_response(error) from error
 
 
-@router.get("/reports")
+@router.get("/reports", response_model=list[ReportOutput])
 def list_reports(user_id: UserIdDep, session: SessionDep):
     return [report_output(item) for item in ListReportsUseCase(repositories(session)).execute(user_id)]
 
 
-@router.post("/reports", status_code=201)
+@router.post("/reports", status_code=201, response_model=ReportOutput)
 def create_report(payload: ReportInput, user_id: UserIdDep, session: SessionDep):
     repo = repositories(session)
     try:
         report = CreateReportUseCase(repo, repo).execute(
-            user_id, payload.client_id, payload.title, payload.description
+            user_id,
+            payload.client_id,
+            payload.title,
+            payload.description,
+            payload.location_label,
         )
         session.commit()
         return report_output(report)
@@ -267,13 +324,34 @@ def create_report(payload: ReportInput, user_id: UserIdDep, session: SessionDep)
         raise error_response(error) from error
 
 
-@router.get("/reports/{report_id}")
+@router.get("/reports/{report_id}", response_model=ReportOutput)
 def report_details(report_id: UUID, user_id: UserIdDep, session: SessionDep):
     try:
         return report_output(
             GetReportDetailsUseCase(repositories(session)).execute(user_id, report_id)
         )
     except DomainError as error:
+        raise error_response(error) from error
+
+
+@router.patch("/reports/{report_id}", response_model=ReportOutput)
+def update_report(
+    report_id: UUID,
+    payload: ReportUpdateInput,
+    user_id: UserIdDep,
+    session: SessionDep,
+):
+    repo = repositories(session)
+    try:
+        report = UpdateReportDetailsUseCase(repo, repo, repo).execute(
+            user_id,
+            report_id,
+            payload.location_label,
+            [(photo.id, photo.caption) for photo in payload.photos],
+        )
+        return report_output(report)
+    except DomainError as error:
+        session.rollback()
         raise error_response(error) from error
 
 
@@ -293,7 +371,11 @@ def report_photo(report_id: UUID, photo_id: UUID, user_id: UserIdDep, session: S
     return Response(content=content, media_type="image/jpeg")
 
 
-@router.post("/reports/{report_id}/photos", status_code=201)
+@router.post(
+    "/reports/{report_id}/photos",
+    status_code=201,
+    response_model=UploadedPhotoOutput,
+)
 def upload_photo(
     report_id: UUID,
     user_id: UserIdDep,
@@ -301,6 +383,7 @@ def upload_photo(
     pair_index: Annotated[int, Form(ge=1, le=50)],
     stage: Annotated[PhotoStage, Form()],
     file: Annotated[UploadFile, File()],
+    caption: Annotated[str | None, Form(max_length=240)] = None,
 ):
     if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(status_code=415, detail="Envie uma imagem JPEG, PNG ou WebP.")
@@ -313,8 +396,13 @@ def upload_photo(
     try:
         photo = UploadReportPhotoUseCase(
             repo, repo, storage, PillowImageProcessor(), repo
-        ).execute(user_id, report_id, pair_index, stage, BytesIO(content))
-        return {"id": str(photo.id), "pair_index": photo.pair_index, "stage": photo.stage.value}
+        ).execute(user_id, report_id, pair_index, stage, BytesIO(content), caption)
+        return {
+            "id": str(photo.id),
+            "pair_index": photo.pair_index,
+            "stage": photo.stage.value,
+            "caption": photo.caption,
+        }
     except DomainError as error:
         raise error_response(error) from error
 

@@ -37,6 +37,7 @@ def to_report(model: ReportModel) -> ServiceReport:
         status=ReportStatus(model.status),
         created_at=model.created_at,
         completed_at=model.completed_at,
+        location_label=model.location_label,
         photos=[
             ReportPhoto(
                 UUID(photo.id),
@@ -45,6 +46,7 @@ def to_report(model: ReportModel) -> ServiceReport:
                 PhotoStage(photo.stage),
                 photo.storage_key,
                 photo.created_at,
+                photo.caption,
             )
             for photo in model.photos
         ],
@@ -115,6 +117,7 @@ class Repositories:
                 status=report.status.value,
                 created_at=report.created_at,
                 completed_at=report.completed_at,
+                location_label=report.location_label,
             )
         )
         self.session.flush()
@@ -144,15 +147,23 @@ class Repositories:
                 pair_index=photo.pair_index,
                 stage=photo.stage.value,
                 storage_key=photo.storage_key,
+                caption=photo.caption,
                 created_at=photo.created_at,
             )
         )
         self.session.flush()
 
+    def save_photo(self, photo: ReportPhoto) -> None:
+        model = self.session.get(PhotoModel, str(photo.id))
+        if model is None:
+            raise RuntimeError("Photo disappeared during update.")
+        model.caption = photo.caption
+
     def save_report(self, report: ServiceReport) -> None:
         model = self.session.get(ReportModel, str(report.id))
         if model is None:
             raise RuntimeError("Report disappeared during update.")
+        model.location_label = report.location_label
         model.status = report.status.value
         model.completed_at = report.completed_at
 

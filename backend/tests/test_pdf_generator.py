@@ -1,10 +1,13 @@
 from io import BytesIO
+from pathlib import Path
 from uuid import uuid4
 
 from PIL import Image
+from reportlab.lib.styles import ParagraphStyle
 
 from app.domain.entities import Client, PhotoStage, ReportPhoto, ServiceReport
-from app.infrastructure.media import ReportLabPdfGenerator, _display_text
+from app.infrastructure import media
+from app.infrastructure.media import ReportLabPdfGenerator, _caption_text, _display_text
 
 
 def _jpeg_bytes(color: str, size: tuple[int, int]) -> bytes:
@@ -21,13 +24,28 @@ def test_report_pdf_renders_complete_photo_pairs_and_handles_empty_optional_text
         client.id,
         "Manutenção preventiva",
         "Poda realizada.\nRetirada de resíduos.",
+        "Jardim frontal",
     )
     report.add_photo(
-        ReportPhoto(uuid4(), report.id, 1, PhotoStage.BEFORE, "before.jpg"),
+        ReportPhoto(
+            uuid4(),
+            report.id,
+            1,
+            PhotoStage.BEFORE,
+            "before.jpg",
+            caption="Antes da poda",
+        ),
         user_id,
     )
     report.add_photo(
-        ReportPhoto(uuid4(), report.id, 1, PhotoStage.AFTER, "after.jpg"),
+        ReportPhoto(
+            uuid4(),
+            report.id,
+            1,
+            PhotoStage.AFTER,
+            "after.jpg",
+            caption="Após a poda",
+        ),
         user_id,
     )
     report.add_photo(
@@ -54,3 +72,31 @@ def test_report_pdf_renders_complete_photo_pairs_and_handles_empty_optional_text
     assert _display_text(None) == "—"
     assert _display_text("  ") == "—"
     assert _display_text("linha 1\nlinha <2>") == "linha 1<br/>linha &lt;2&gt;"
+    caption_style = ParagraphStyle("TestCaption")
+    assert _caption_text(report.photos[0], caption_style).getPlainText() == (
+        "Legenda: Antes da poda"
+    )
+    assert _caption_text(report.photos[2], caption_style) == ""
+
+
+def test_pdf_generates_without_logo_when_optional_asset_is_missing(monkeypatch):
+    user_id = uuid4()
+    client = Client(uuid4(), user_id, "Cliente de teste")
+    report = ServiceReport.create(user_id, client.id, "Serviço", "")
+
+    monkeypatch.setattr(media, "_LOGO_PATH", Path("missing-logo.jpg"))
+    pdf = ReportLabPdfGenerator().generate(report, client, lambda _: b"")
+
+    assert pdf.startswith(b"%PDF-")
+    assert b"/Subtype /Image" not in pdf
+
+
+def test_pdf_embeds_official_logo_when_asset_is_available():
+    user_id = uuid4()
+    client = Client(uuid4(), user_id, "Cliente de teste")
+    report = ServiceReport.create(user_id, client.id, "Serviço", "")
+
+    assert media._LOGO_PATH.is_file()
+    pdf = ReportLabPdfGenerator().generate(report, client, lambda _: b"")
+
+    assert pdf.count(b"/Subtype /Image") == 1

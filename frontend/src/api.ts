@@ -1,8 +1,9 @@
 export type Client = { id: string; name: string; phone?: string | null };
+export type ReportPhoto = { id: string; caption: string | null };
 export type Pair = {
   pair_index: number;
-  before: string | null;
-  after: string | null;
+  before: ReportPhoto | null;
+  after: ReportPhoto | null;
   complete: boolean;
 };
 export type Report = {
@@ -10,6 +11,7 @@ export type Report = {
   client_id: string;
   title: string;
   description: string;
+  location_label: string | null;
   status: "draft" | "completed";
   created_at: string;
   pairs: Pair[];
@@ -97,12 +99,21 @@ export const api = {
   createClient: (name: string, phone: string) =>
     request<Client>("/clients", { method: "POST", body: JSON.stringify({ name, phone: phone || null }) }),
   reports: () => request<Report[]>("/reports"),
-  createReport: (client_id: string, title: string, description: string) =>
+  createReport: (client_id: string, title: string, description: string, location_label: string) =>
     request<Report>("/reports", {
       method: "POST",
-      body: JSON.stringify({ client_id, title, description }),
+      body: JSON.stringify({ client_id, title, description, location_label: location_label || null }),
     }),
   report: (id: string) => request<Report>(`/reports/${id}`),
+  updateReport: (
+    id: string,
+    location_label: string,
+    photos: Array<{ id: string; caption: string | null }>,
+  ) =>
+    request<Report>(`/reports/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ location_label: location_label || null, photos }),
+    }),
   adminOverview: (filters: AdminFilters = {}) => {
     const query = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
@@ -135,11 +146,18 @@ export const api = {
     if (!response.ok) throw new Error("Não foi possível carregar uma foto deste relatório.");
     return response.blob();
   },
-  upload: async (id: string, pair_index: number, stage: "before" | "after", file: File) => {
+  upload: async (
+    id: string,
+    pair_index: number,
+    stage: "before" | "after",
+    file: File,
+    caption: string,
+  ) => {
     const form = new FormData();
     form.append("pair_index", String(pair_index));
     form.append("stage", stage);
     form.append("file", file);
+    form.append("caption", caption);
     await request(`/reports/${id}/photos`, { method: "POST", body: form });
   },
   async pdf(id: string) {

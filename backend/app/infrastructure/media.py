@@ -32,6 +32,7 @@ from app.infrastructure.config import settings
 _FONT_DIR = Path(reportlab.__file__).resolve().parent / "fonts"
 _FONT_REGULAR = "VerdeSans"
 _FONT_BOLD = "VerdeSans-Bold"
+_LOGO_PATH = Path(__file__).with_name("assets") / "logo_ji.jpg"
 pdfmetrics.registerFont(TTFont(_FONT_REGULAR, str(_FONT_DIR / "Vera.ttf")))
 pdfmetrics.registerFont(TTFont(_FONT_BOLD, str(_FONT_DIR / "VeraBd.ttf")))
 
@@ -171,7 +172,7 @@ class ReportLabPdfGenerator(PdfGenerator):
             f'<font name="{_FONT_BOLD}" size="12" color="#1B5E20">{_display_text(client.name)}</font>'
             f'<br/><font size="8" color="#68766C">Telefone: {client_phone}</font>'
         )
-        location = getattr(client, "address", None) or getattr(report, "location", None)
+        location = report.location_label
         service_table = Table(
             [
                 [
@@ -248,15 +249,9 @@ class ReportLabPdfGenerator(PdfGenerator):
                         _PhotoFrame(after, read_photo, column_width),
                     ],
                     [
-                        Paragraph(
-                            f"Legenda: {_display_text(getattr(before, 'caption', None))}",
-                            caption_style,
-                        ),
+                        _caption_text(before, caption_style),
                         "",
-                        Paragraph(
-                            f"Legenda: {_display_text(getattr(after, 'caption', None))}",
-                            caption_style,
-                        ),
+                        _caption_text(after, caption_style),
                     ],
                 ],
                 colWidths=[column_width, gap, column_width],
@@ -305,6 +300,11 @@ def _display_text(value: object | None) -> str:
     if not text:
         return "—"
     return "<br/>".join(escape(line) if line else "&nbsp;" for line in text.splitlines())
+
+
+def _caption_text(photo: ReportPhoto, style: ParagraphStyle) -> Paragraph | str:
+    caption = (photo.caption or "").strip()
+    return Paragraph(f"Legenda: {_display_text(caption)}", style) if caption else ""
 
 
 class _PhotoFrame(Flowable):
@@ -389,13 +389,27 @@ def _draw_report_page_chrome(pdf, document, report: ServiceReport) -> None:
     pdf.drawString(margin, height - 56, "Relatório de Serviço de Campo")
     pdf.setFillColor(colors.HexColor("#26352B"))
     pdf.setFont(_FONT_BOLD, 8)
-    pdf.drawRightString(width - margin, height - 39, f"ID: {report.id}")
+    logo_size = 46
+    logo_x = width - margin - logo_size
+    metadata_right = logo_x - 8
+    pdf.drawRightString(metadata_right, height - 39, f"ID: {report.id}")
     pdf.setFont(_FONT_REGULAR, 9)
     pdf.drawRightString(
-        width - margin,
+        metadata_right,
         height - 56,
         f"Data: {execution_date.strftime('%d/%m/%Y')}",
     )
+    if _LOGO_PATH.is_file():
+        pdf.drawImage(
+            str(_LOGO_PATH),
+            logo_x,
+            height - 64,
+            width=logo_size,
+            height=logo_size,
+            preserveAspectRatio=True,
+            anchor="c",
+            mask="auto",
+        )
     pdf.setStrokeColor(colors.HexColor("#D1E2D5"))
     pdf.setLineWidth(0.8)
     pdf.line(margin, height - 73, width - margin, height - 73)
