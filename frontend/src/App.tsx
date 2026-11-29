@@ -311,9 +311,24 @@ export default function App() {
       await persistReportDetails();
       const blob = await api.pdf(selected.id);
       const file = new File([blob], `relatorio-${selected.id}.pdf`, { type: "application/pdf" });
-      if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+      let nativeShareCompleted = false;
+      let nativeShareCancelled = false;
+      if (
+        navigator.userActivation?.isActive &&
+        navigator.canShare?.({ files: [file] }) &&
+        navigator.share
+      ) {
+        try {
+          await navigator.share({ files: [file], title: selected.title, text: "Relatório do serviço" });
+          nativeShareCompleted = true;
+        } catch (cause) {
+          const errorName = cause instanceof DOMException ? cause.name : "";
+          if (errorName === "AbortError") nativeShareCancelled = true;
+          else if (errorName !== "NotAllowedError") throw cause;
+        }
+      }
+      if (nativeShareCompleted || nativeShareCancelled) {
         shareWindow?.close();
-        await navigator.share({ files: [file], title: selected.title, text: "Relatório do serviço" });
       } else {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
