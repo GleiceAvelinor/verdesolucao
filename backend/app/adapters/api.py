@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.orm import Session
+
+from app.application.use_cases import (
+    AuthenticateUserUseCase,
+    CreateClientUseCase,
+    CreateReportUseCase,
+    ForgotLoginUseCase,
+    GenerateReportPdfUseCase,
+    GetReportDetailsUseCase,
+    ListClientsUseCase,
+    ListReportsUseCase,
+    RegisterUserUseCase,
+    ResetPasswordUseCase,
+    UploadReportPhotoUseCase,
+)
+from app.domain.entities import PhotoStage
+from app.domain.errors import (
+    AuthenticationError,
+    DomainError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationError,
+)
+from app.infrastructure.config import settings
+from app.infrastructure.database import Base, SessionLocal, engine
+from app.infrastructure.media import PillowImageProcessor, ReportLabPdfGenerator, storage
+from app.infrastructure.notifications import ConsoleNotifications, ResendNotifications
+from app.infrastructure.repositories import Repositories
+from app.infrastructure.security import security, tokens
+
+Base.metadata.create_all(bind=engine)
+app = FastAPI(title="Verde Soluções — Relatórios de Campo", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",")],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+router = APIRouter(prefix="/api")
+
+
+class Credentials(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+
+class ForgotRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetRequest(BaseModel):
+    token: str
+    password: str = Field(min_length=8, max_length=128)
+
+
+class ClientInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+
+
+class ReportInput(BaseModel):
+    client_id: UUID
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+
+
+def get_session():
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+SessionDep = Annotated[Session, Depends(get_session)]
+
+
+def get_current_user_id(authorization: str | None = None) -> UUID:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Autenticação necessária.")
+    token = authorization.removeprefix("Bearer ").strip()
+    user_id = tokens.resolve_access(token)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
+    return user_id
+
+
+from fastapi import Header
+
+
+def authenticated_user_id(authorization: Annotated[str | None, Header()] = None) -> UUID:
+    return get_current_user_id(authorization)
+
+
+UserIdDep = Annotated[UUID, Depends(authenticated_user_id)]
+
+
+def repositories(session: Session) -> Repositories:
+    return Repositories(session)
+
+
+def error_response(error: DomainError) -> HTTPException:
+    if isinstance(error, AuthenticationError):
+        return HTTPException(status_code=401, detail=str(error))
+    if isinstance(error, ForbiddenError):
+        return HTTPException(status_code=403, detail=str(error))
+    if isinstance(error, NotFoundError):
+        return HTTPException(status_code=404, detail=str(error))
+    if isinstance(error, ValidationError):
+        return HTTPException(status_code=422, detail=str(error))
+    return HTTPException(status_code=409, detail=str(error))
+
+
+def user_output(user) -> dict:
+    return {
+        "access_token": tokens.issue_access(user.id),
+        "token_type": "bearer",
+        "user": {"email": user.email},
+    }
+
+
+def client_output(client) -> dict:
+    return {"id": str(client.id), "name": client.name, "phone": client.phone}
+
+
+def report_output(report) -> dict:
+    return {
+        "id": str(report.id),
+        "client_id": str(report.client_id),
+        "title": report.title,
+        "description": report.description,
+        "status": report.status.value,
+        "created_at": report.created_at.isoformat(),
+        "completed_at": report.completed_at.isoformat() if report.completed_at else None,
+        "pairs": [
+            {
+                "pair_index": pair.pair_index,
+                "before": str(pair.before.id) if pair.before else None,
+                "after": str(pair.after.id) if pair.after else None,
+                "complete": pair.is_complete,
+            }
+            for pair in report.pairs
+        ],
+    }
+
+
+@router.post("/auth/register", status_code=201)
+def register(payload: Credentials, session: SessionDep):
+    repo = repositories(session)
+    try:
+        user = RegisterUserUseCase(repo, security).execute(payload.email, payload.password)
+        session.commit()
+        return user_output(user)
+    except DomainError as error:
+        session.rollback()
+        raise error_response(error) from error
+
+
+@router.post("/auth/login")
+def login(payload: Credentials, session: SessionDep):
+    try:
+        user = AuthenticateUserUseCase(repositories(session), security).execute(
+            payload.email, payload.password
+        )
+        return user_output(user)
+    except DomainError as error:
+        raise error_response(error) from error
+
+
+@router.post("/auth/forgot")
+def forgot(payload: ForgotRequest, session: SessionDep):
+    notifications = (
+        ResendNotifications()
+        if settings.resend_api_key
+        else ConsoleNotifications()
+    )
+    ForgotLoginUseCase(repositories(session), notifications, tokens).execute(payload.email)
+    return {"message": "Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação."}
+
+
+@router.post("/auth/reset")
+def reset(payload: ResetRequest, session: SessionDep):
+    try:
+        ResetPasswordUseCase(repositories(session), security, tokens).execute(payload.token, payload.password)
+        session.commit()
+    except DomainError as error:
+        session.rollback()
+        raise error_response(error) from error
+    return {"message": "Senha atualizada. Faça login novamente."}
+
+
+@router.get("/clients")
+def list_clients(user_id: UserIdDep, session: SessionDep):
+    return [client_output(item) for item in ListClientsUseCase(repositories(session)).execute(user_id)]
+
+
+@router.post("/clients", status_code=201)
+def create_client(payload: ClientInput, user_id: UserIdDep, session: SessionDep):
+    try:
+        client = CreateClientUseCase(repositories(session)).execute(
+            user_id, payload.name, payload.phone
+        )
+        session.commit()
+        return client_output(client)
+    except DomainError as error:
+        session.rollback()
+        raise error_response(error) from error
+
+
+@router.get("/reports")
+def list_reports(user_id: UserIdDep, session: SessionDep):
+    return [report_output(item) for item in ListReportsUseCase(repositories(session)).execute(user_id)]
+
+
+@router.post("/reports", status_code=201)
+def create_report(payload: ReportInput, user_id: UserIdDep, session: SessionDep):
+    repo = repositories(session)
+    try:
+        report = CreateReportUseCase(repo, repo).execute(
+            user_id, payload.client_id, payload.title, payload.description
+        )
+        session.commit()
+        return report_output(report)
+    except DomainError as error:
+        session.rollback()
+        raise error_response(error) from error
+
+
+@router.get("/reports/{report_id}")
+def report_details(report_id: UUID, user_id: UserIdDep, session: SessionDep):
+    try:
+        return report_output(
+            GetReportDetailsUseCase(repositories(session)).execute(user_id, report_id)
+        )
+    except DomainError as error:
+        raise error_response(error) from error
+
+
+@router.get("/reports/{report_id}/photos/{photo_id}")
+def report_photo(report_id: UUID, photo_id: UUID, user_id: UserIdDep, session: SessionDep):
+    try:
+        report = GetReportDetailsUseCase(repositories(session)).execute(user_id, report_id)
+    except DomainError as error:
+        raise error_response(error) from error
+    photo = next((item for item in report.photos if item.id == photo_id), None)
+    if photo is None:
+        raise HTTPException(status_code=404, detail="Foto não encontrada.")
+    try:
+        content = storage.read(photo.storage_key)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Arquivo de foto não encontrado.") from error
+    return Response(content=content, media_type="image/jpeg")
+
+
+@router.post("/reports/{report_id}/photos", status_code=201)
+def upload_photo(
+    report_id: UUID,
+    user_id: UserIdDep,
+    session: SessionDep,
+    pair_index: Annotated[int, Form(ge=1, le=50)],
+    stage: Annotated[PhotoStage, Form()],
+    file: Annotated[UploadFile, File()],
+):
+    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(status_code=415, detail="Envie uma imagem JPEG, PNG ou WebP.")
+    content = file.file.read(12 * 1024 * 1024 + 1)
+    if len(content) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="A imagem deve ter até 12 MB.")
+    from io import BytesIO
+
+    repo = repositories(session)
+    try:
+        photo = UploadReportPhotoUseCase(
+            repo, repo, storage, PillowImageProcessor(), repo
+        ).execute(user_id, report_id, pair_index, stage, BytesIO(content))
+        return {"id": str(photo.id), "pair_index": photo.pair_index, "stage": photo.stage.value}
+    except DomainError as error:
+        raise error_response(error) from error
+
+
+@router.post("/reports/{report_id}/pdf")
+def generate_pdf(report_id: UUID, user_id: UserIdDep, session: SessionDep):
+    repo = repositories(session)
+    try:
+        content = GenerateReportPdfUseCase(
+            repo, repo, storage, ReportLabPdfGenerator(), repo
+        ).execute(user_id, report_id)
+    except DomainError as error:
+        raise error_response(error) from error
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="relatorio-{report_id}.pdf"'},
+    )
+
+
+@router.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+app.include_router(router)

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+dist/
+*.db
+*.tsbuildinfo
+backend/data/
+.env
+.vercel/

@@ -1,0 +1,93 @@
+export type Client = { id: string; name: string; phone?: string | null };
+export type Pair = {
+  pair_index: number;
+  before: string | null;
+  after: string | null;
+  complete: boolean;
+};
+export type Report = {
+  id: string;
+  client_id: string;
+  title: string;
+  description: string;
+  status: "draft" | "completed";
+  created_at: string;
+  pairs: Pair[];
+};
+
+const tokenKey = "verde.access-token";
+const apiBase = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
+export const getToken = () => localStorage.getItem(tokenKey);
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${apiBase}/api${path}`, { ...init, headers });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.detail ?? "Não foi possível concluir a solicitação.");
+  }
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+export const api = {
+  async login(email: string, password: string) {
+    const data = await request<{ access_token: string }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    localStorage.setItem(tokenKey, data.access_token);
+  },
+  async register(email: string, password: string) {
+    const data = await request<{ access_token: string }>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    localStorage.setItem(tokenKey, data.access_token);
+  },
+  forgot: (email: string) =>
+    request<{ message: string }>("/auth/forgot", { method: "POST", body: JSON.stringify({ email }) }),
+  reset: (token: string, password: string) =>
+    request<{ message: string }>("/auth/reset", {
+      method: "POST",
+      body: JSON.stringify({ token, password }),
+    }),
+  clients: () => request<Client[]>("/clients"),
+  createClient: (name: string, phone: string) =>
+    request<Client>("/clients", { method: "POST", body: JSON.stringify({ name, phone: phone || null }) }),
+  reports: () => request<Report[]>("/reports"),
+  createReport: (client_id: string, title: string, description: string) =>
+    request<Report>("/reports", {
+      method: "POST",
+      body: JSON.stringify({ client_id, title, description }),
+    }),
+  report: (id: string) => request<Report>(`/reports/${id}`),
+  async photo(reportId: string, photoId: string) {
+    const response = await fetch(`${apiBase}/api/reports/${reportId}/photos/${photoId}`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    if (!response.ok) throw new Error("Não foi possível carregar uma foto deste relatório.");
+    return response.blob();
+  },
+  upload: async (id: string, pair_index: number, stage: "before" | "after", file: File) => {
+    const form = new FormData();
+    form.append("pair_index", String(pair_index));
+    form.append("stage", stage);
+    form.append("file", file);
+    await request(`/reports/${id}/photos`, { method: "POST", body: form });
+  },
+  async pdf(id: string) {
+    const response = await fetch(`${apiBase}/api/reports/${id}/pdf`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.detail ?? "Não foi possível gerar o PDF.");
+    }
+    return response.blob();
+  },
+  logout: () => localStorage.removeItem(tokenKey),
+};

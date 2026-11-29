@@ -1,0 +1,44 @@
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    environment: str = "development"
+    database_url: str = "sqlite:///./verde.db"
+    jwt_secret: str = "change-this-development-secret-before-deploying"
+    reset_secret: str = "change-this-reset-secret-before-deploying"
+    storage_path: str = "./data"
+    storage_endpoint: str = ""
+    storage_region: str = "us-east-1"
+    storage_access_key: str = ""
+    storage_secret_key: str = ""
+    storage_bucket: str = ""
+    resend_api_key: str = ""
+    email_from: str = ""
+    frontend_url: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173"
+
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="VERDE_")
+
+    @model_validator(mode="after")
+    def validate_production_configuration(self):
+        if self.environment.lower() != "production":
+            return self
+        if self.database_url.startswith("sqlite"):
+            raise ValueError("Production requires a persistent PostgreSQL database.")
+        if len(self.jwt_secret) < 32 or self.jwt_secret.startswith("change-this"):
+            raise ValueError("VERDE_JWT_SECRET must be a strong, unique secret.")
+        if len(self.reset_secret) < 32 or self.reset_secret.startswith("change-this"):
+            raise ValueError("VERDE_RESET_SECRET must be a strong, unique secret.")
+        if not all((self.storage_endpoint, self.storage_access_key, self.storage_secret_key, self.storage_bucket)):
+            raise ValueError("Production requires an S3-compatible object storage configuration.")
+        if not all((self.resend_api_key, self.email_from, self.frontend_url)):
+            raise ValueError("Production requires a configured transactional email provider.")
+        if self.frontend_url.startswith("http://localhost") or not self.cors_origins:
+            raise ValueError("Production requires the public frontend URL and CORS origin.")
+        if any(origin.strip().startswith("http://localhost") for origin in self.cors_origins.split(",")):
+            raise ValueError("Production CORS origins must not include localhost.")
+        return self
+
+
+settings = Settings()

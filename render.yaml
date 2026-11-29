@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: verde-solucoes-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: VERDE_ENVIRONMENT
+        value: production
+      - key: VERDE_DATABASE_URL
+        sync: false
+      - key: VERDE_JWT_SECRET
+        generateValue: true
+      - key: VERDE_RESET_SECRET
+        generateValue: true
+      - key: VERDE_STORAGE_ENDPOINT
+        sync: false
+      - key: VERDE_STORAGE_ACCESS_KEY
+        sync: false
+      - key: VERDE_STORAGE_SECRET_KEY
+        sync: false
+      - key: VERDE_STORAGE_BUCKET
+        sync: false
+      - key: VERDE_RESEND_API_KEY
+        sync: false
+      - key: VERDE_EMAIL_FROM
+        sync: false
+      - key: VERDE_FRONTEND_URL
+        sync: false
+      - key: VERDE_CORS_ORIGINS
+        sync: false

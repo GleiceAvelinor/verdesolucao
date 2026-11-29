@@ -1,0 +1,342 @@
+import { ChangeEvent, FormEvent, useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, FileText, Leaf, LogOut, Plus, X } from "lucide-react";
+import { api, Client, getToken, Report } from "./api";
+
+type Screen = "auth" | "list" | "new" | "detail";
+type PhotoSelection = { pair_index: number; before?: File; after?: File };
+
+export default function App() {
+  const resetTokenFromUrl = new URLSearchParams(window.location.search).get("reset_token") ?? "";
+  const [screen, setScreen] = useState<Screen>(getToken() && !resetTokenFromUrl ? "list" : "auth");
+  const [authMode, setAuthMode] = useState<"login" | "register" | "forgot" | "reset">(resetTokenFromUrl ? "reset" : "login");
+  const [resetToken, setResetToken] = useState(resetTokenFromUrl);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [clients, setClients] = useState<Client[]>([]);
+  const [reports, setReports] = useState<Report[]>([]);
+  const [selected, setSelected] = useState<Report | null>(null);
+  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
+  const [clientId, setClientId] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [newClientName, setNewClientName] = useState("");
+  const [newClientPhone, setNewClientPhone] = useState("");
+  const [photos, setPhotos] = useState<PhotoSelection[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function loadDashboard() {
+    const [clientData, reportData] = await Promise.all([api.clients(), api.reports()]);
+    setClients(clientData);
+    setReports(reportData);
+  }
+
+  useEffect(() => {
+    if (getToken()) loadDashboard().catch((e: Error) => setError(e.message));
+  }, []);
+
+  useEffect(() => {
+    if (!selected) {
+      setPhotoUrls({});
+      return;
+    }
+    let active = true;
+    let activeUrls: string[] = [];
+    setPhotoUrls({});
+    const photoIds = [...new Set(selected.pairs.flatMap((pair) => [pair.before, pair.after].filter((id): id is string => Boolean(id))))];
+    Promise.allSettled(photoIds.map(async (id) => [id, URL.createObjectURL(await api.photo(selected.id, id))] as const))
+      .then((results) => {
+        const entries = results.filter(
+          (result): result is PromiseFulfilledResult<readonly [string, string]> => result.status === "fulfilled",
+        );
+        if (entries.length !== results.length) {
+          entries.forEach(({ value: [, url] }) => URL.revokeObjectURL(url));
+          const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+          if (active && failure) setError((failure.reason as Error).message);
+          return;
+        }
+        const values = entries.map(({ value }) => value);
+        if (active) {
+          const urls = Object.fromEntries(values);
+          activeUrls = Object.values(urls);
+          setPhotoUrls(urls);
+        }
+        else values.forEach(([, url]) => URL.revokeObjectURL(url));
+      })
+      .catch((e: Error) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+      activeUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [selected]);
+
+  async function submitAuth(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      if (authMode === "forgot") {
+        const result = await api.forgot(email);
+        setNotice(result.message);
+      } else if (authMode === "reset") {
+        const result = await api.reset(resetToken, password);
+        setNotice(result.message);
+        setPassword("");
+        setResetToken("");
+        window.history.replaceState({}, "", window.location.pathname);
+        setAuthMode("login");
+      } else {
+        if (authMode === "register") await api.register(email, password);
+        else await api.login(email, password);
+        await loadDashboard();
+        setScreen("list");
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function addClient() {
+    if (!newClientName.trim()) return;
+    try {
+      const client = await api.createClient(newClientName, newClientPhone);
+      setClients((items) => [...items, client]);
+      setClientId(client.id);
+      setNewClientName("");
+      setNewClientPhone("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function createReport(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      if (!clientId) throw new Error("Selecione ou cadastre um cliente.");
+      const report = await api.createReport(clientId, title, description);
+      setSelected(report);
+      setPhotos([]);
+      await loadDashboard();
+      setScreen("detail");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function choosePhoto(pair_index: number, stage: "before" | "after", event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setPhotos((items) => {
+      const current = items.find((item) => item.pair_index === pair_index);
+      if (current) return items.map((item) => item.pair_index === pair_index ? { ...item, [stage]: file } : item);
+      return [...items, { pair_index, [stage]: file }];
+    });
+    event.target.value = "";
+  }
+
+  async function uploadAndRefresh() {
+    if (!selected) return;
+    setLoading(true);
+    setError("");
+    try {
+      for (const pair of photos) {
+        if (pair.before) {
+          await api.upload(selected.id, pair.pair_index, "before", pair.before);
+          setPhotos((items) => items.map((item) => item.pair_index === pair.pair_index ? { ...item, before: undefined } : item));
+        }
+        if (pair.after) {
+          await api.upload(selected.id, pair.pair_index, "after", pair.after);
+          setPhotos((items) => items.map((item) => item.pair_index === pair.pair_index ? { ...item, after: undefined } : item));
+        }
+      }
+      const fresh = await api.report(selected.id);
+      setSelected(fresh);
+      setPhotos([]);
+      setNotice("Fotos salvas no relatório.");
+      await loadDashboard();
+    } catch (e) {
+      setError((e as Error).message);
+      try {
+        setSelected(await api.report(selected.id));
+      } catch {
+        // Keep the original upload error visible if refreshing also fails.
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function downloadPdf() {
+    if (!selected) return;
+    setLoading(true);
+    setError("");
+    try {
+      const blob = await api.pdf(selected.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `relatorio-${selected.id}.pdf`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const fresh = await api.report(selected.id);
+      setSelected(fresh);
+      await loadDashboard();
+      setNotice("PDF gerado e baixado.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sharePdf() {
+    if (!selected) return;
+    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(`Olá! Segue o relatório do serviço: ${selected.title}.`)}`;
+    const shareWindow = window.open("", "_blank");
+    setLoading(true);
+    setError("");
+    try {
+      const blob = await api.pdf(selected.id);
+      const file = new File([blob], `relatorio-${selected.id}.pdf`, { type: "application/pdf" });
+      if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+        shareWindow?.close();
+        await navigator.share({ files: [file], title: selected.title, text: "Relatório do serviço" });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = file.name;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (shareWindow) shareWindow.location.href = whatsappUrl;
+        setNotice("PDF baixado. Anexe o arquivo na conversa do WhatsApp.");
+      }
+      setSelected(await api.report(selected.id));
+      await loadDashboard();
+    } catch (e) {
+      shareWindow?.close();
+      if ((e as Error).name !== "AbortError") setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openReport(report: Report) {
+    setSelected(report);
+    setPhotos([]);
+    setError("");
+    setScreen("detail");
+  }
+
+  const clientName = (id: string) => clients.find((client) => client.id === id)?.name ?? "Cliente";
+  const photoTile = (pairIndex: number, stage: "before" | "after", file?: File) => (
+    <label className={`photo-tile ${file ? "selected" : ""}`} key={stage}>
+      <input type="file" accept="image/*" capture="environment" onChange={(e) => choosePhoto(pairIndex, stage, e)} />
+      <span className="photo-stage">{stage === "before" ? "ANTES" : "DEPOIS"}</span>
+      <span className="photo-prompt">{file ? file.name : "Toque para fotografar"}</span>
+      <span className="photo-action"><Plus size={17} /> {file ? "Trocar foto" : "Adicionar foto"}</span>
+    </label>
+  );
+  const addPhotoPair = () => {
+    if (!selected) return;
+    const indices = [...selected.pairs.map((pair) => pair.pair_index), ...photos.map((pair) => pair.pair_index)];
+    const nextIndex = Math.max(0, ...indices) + 1;
+    if (nextIndex > 50) {
+      setError("Este relatório já atingiu o limite de 50 etapas.");
+      return;
+    }
+    setPhotos((items) => [...items, { pair_index: nextIndex }]);
+  };
+
+  return (
+    <main className="app-shell">
+      {screen === "auth" ? (
+        <section className="auth-page">
+          <div className="brand-mark"><Leaf size={24} /><span>VERDE <b>SOLUÇÕES</b></span></div>
+          <div className="auth-card">
+            <p className="eyebrow">RELATÓRIOS DE CAMPO</p>
+            <h1>{authMode === "forgot" ? "Recuperar acesso" : authMode === "reset" ? "Definir nova senha" : authMode === "register" ? "Criar sua conta" : "Bom te ver por aqui"}</h1>
+            <p className="muted">{authMode === "forgot" ? "Se seu e-mail estiver cadastrado, enviaremos as instruções." : authMode === "reset" ? "Escolha uma senha segura para sua conta." : "Registre o serviço. Mostre a diferença."}</p>
+            <form onSubmit={submitAuth} className="stack">
+              {authMode !== "reset" && <label>E-mail<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>}
+              {authMode === "reset" && <label>Código recebido<input value={resetToken} onChange={(e) => setResetToken(e.target.value)} required /></label>}
+              {authMode !== "forgot" && <label>Senha<input type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required /></label>}
+              <button className="button primary full" disabled={loading}>{loading ? "Aguarde..." : authMode === "forgot" ? "Enviar instruções" : authMode === "reset" ? "Atualizar senha" : authMode === "register" ? "Criar conta" : "Entrar"}<ArrowRight size={18} /></button>
+            </form>
+            {notice && <p className="notice">{notice}</p>}
+            <div className="auth-links">
+              {authMode === "login" && <button className="text-button" onClick={() => setAuthMode("forgot")}>Esqueci minha senha</button>}
+              {(authMode === "login" || authMode === "register") && <button className="text-button" onClick={() => { setNotice(""); setAuthMode(authMode === "register" ? "login" : "register"); }}>{authMode === "register" ? "Já tenho uma conta" : "Criar uma conta"}</button>}
+              {authMode === "forgot" && <button className="text-button" onClick={() => { setNotice(""); setAuthMode("login"); }}>Voltar ao login</button>}
+            </div>
+          </div>
+          <p className="auth-foot">Seu trabalho bem cuidado, documentado.</p>
+        </section>
+      ) : (
+        <>
+          <header className="topbar">
+            <div className="brand-mark compact"><Leaf size={21} /><span>VERDE <b>SOLUÇÕES</b></span></div>
+            <button className="icon-button" aria-label="Sair" onClick={() => { api.logout(); setScreen("auth"); }}><LogOut size={19} /></button>
+          </header>
+          <div className="content">
+            {screen === "list" && <>
+              <div className="page-heading"><div><p className="eyebrow">SEU TRABALHO, EM BOAS MÃOS</p><h1>Relatórios</h1><p className="muted">Acompanhe os serviços realizados.</p></div><button className="button primary desktop-only" onClick={() => setScreen("new")}><Plus size={18} /> Novo relatório</button></div>
+              <button className="button primary full mobile-only" onClick={() => setScreen("new")}><Plus size={18} /> Novo relatório</button>
+              {reports.length === 0 ? <div className="empty"><div className="empty-icon"><FileText /></div><h2>Comece pelo primeiro serviço</h2><p>Crie um relatório e registre o antes e depois do seu trabalho.</p><button className="button primary" onClick={() => setScreen("new")}>Criar relatório <ArrowRight size={18} /></button></div> :
+                <div className="report-list">{reports.map((report) => <button className="report-card" key={report.id} onClick={() => openReport(report)}>
+                  <div className="report-icon"><FileText size={20} /></div><div className="report-card-copy"><div className="card-title-row"><strong>{report.title}</strong><span className={`status ${report.status}`}>{report.status === "draft" ? "Rascunho" : "Concluído"}</span></div><span>{clientName(report.client_id)}</span><small>{new Date(report.created_at).toLocaleDateString("pt-BR")} · {report.pairs.filter((p) => p.complete).length} pares de fotos</small></div><ArrowRight className="card-arrow" size={18} />
+                </button>)}</div>}
+            </>}
+            {screen === "new" && <section className="form-page">
+              <button className="back-button" onClick={() => setScreen("list")}><ArrowLeft size={17} /> Relatórios</button>
+              <p className="eyebrow">NOVO SERVIÇO</p><h1>Criar relatório</h1><p className="muted">Preencha os detalhes. Você poderá adicionar fotos em seguida.</p>
+              <form className="stack form-card" onSubmit={createReport}>
+                <label>Cliente
+                  <select value={clientId} onChange={(e) => setClientId(e.target.value)} required>
+                    <option value="">Selecione um cliente</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
+                  </select>
+                </label>
+                <details className="add-client"><summary><Plus size={16} /> Cadastrar novo cliente</summary><div className="inline-fields"><input placeholder="Nome do cliente" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} /><input placeholder="Telefone (opcional)" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} /><button type="button" className="button secondary" onClick={addClient}>Adicionar</button></div></details>
+                <label>Serviço realizado<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Manutenção do jardim" required maxLength={120} /></label>
+                <label>Descrição <span className="optional">opcional</span><textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Descreva brevemente o trabalho realizado..." /></label>
+                <button className="button primary full" disabled={loading}>Continuar para fotos <ArrowRight size={18} /></button>
+              </form>
+            </section>}
+            {screen === "detail" && selected && <section className="form-page">
+              <button className="back-button" onClick={() => { setSelected(null); setPhotoUrls({}); setScreen("list"); loadDashboard().catch((e: Error) => setError(e.message)); }}><ArrowLeft size={17} /> Relatórios</button>
+              <div className="detail-heading"><div><p className="eyebrow">{clientName(selected.client_id)}</p><h1>{selected.title}</h1><p className="muted">{selected.description || "Sem descrição"} · {new Date(selected.created_at).toLocaleDateString("pt-BR")}</p></div><span className={`status ${selected.status}`}>{selected.status === "draft" ? "Rascunho" : "Concluído"}</span></div>
+              <div className="section-title"><div><h2>Fotos comparativas</h2><p className="muted">Adicione cada etapa em pares Antes e Depois.</p></div></div>
+              <div className="photo-pairs">
+                {selected.pairs.map((pair) => {
+                  const pending = photos.find((item) => item.pair_index === pair.pair_index);
+                  return <div className="photo-pair" key={pair.pair_index}><span className="pair-label">Etapa {pair.pair_index}</span><div className="pair-tiles">
+                    {pair.before ? <div className="saved-tile has-photo">{photoUrls[pair.before] ? <img className="photo-preview" src={photoUrls[pair.before]} alt={`Etapa ${pair.pair_index}, antes`} /> : <Check size={18} />}<span>Antes</span></div> : selected.status === "draft" ? photoTile(pair.pair_index, "before", pending?.before) : <div className="saved-tile"><X size={18} /> Antes pendente</div>}
+                    {pair.after ? <div className="saved-tile has-photo">{photoUrls[pair.after] ? <img className="photo-preview" src={photoUrls[pair.after]} alt={`Etapa ${pair.pair_index}, depois`} /> : <Check size={18} />}<span>Depois</span></div> : selected.status === "draft" ? photoTile(pair.pair_index, "after", pending?.after) : <div className="saved-tile"><X size={18} /> Depois pendente</div>}
+                  </div></div>;
+                })}
+                {selected.status === "draft" && photos.filter((pair) => !selected.pairs.some((saved) => saved.pair_index === pair.pair_index)).map((pair) => <div className="photo-pair" key={`new-${pair.pair_index}`}>
+                  <span className="pair-label">Etapa {pair.pair_index}</span><div className="pair-tiles">{photoTile(pair.pair_index, "before", pair.before)}{photoTile(pair.pair_index, "after", pair.after)}</div>
+                </div>)}
+              </div>
+              {selected.status === "draft" && <div className="photo-actions"><button className="button secondary" onClick={addPhotoPair}><Plus size={17} /> Adicionar etapa</button><button className="button primary" onClick={uploadAndRefresh} disabled={loading || !photos.some((p) => p.before || p.after)}>{loading ? "Salvando..." : "Salvar fotos"} <Check size={17} /></button></div>}
+              <div className="pdf-panel"><div className="pdf-icon"><FileText /></div><div><strong>{selected.status === "completed" ? "Relatório concluído" : "Pronto para gerar o PDF?"}</strong><p>{selected.status === "completed" ? "Seu PDF está pronto para baixar ou compartilhar." : "É necessário pelo menos um par completo de fotos."}</p></div><button className="button primary" onClick={downloadPdf} disabled={loading}>{loading ? "Gerando..." : selected.status === "completed" ? "Baixar PDF" : "Gerar PDF"} <ArrowRight size={17} /></button></div>
+              {selected.status === "completed" && <button className="button whatsapp full" onClick={sharePdf} disabled={loading}>Compartilhar PDF pelo WhatsApp</button>}
+            </section>}
+            {error && <div role="alert" className="toast error">{error}<button onClick={() => setError("")}><X size={16} /></button></div>}
+            {notice && <div role="status" className="toast">{notice}<button onClick={() => setNotice("")}><X size={16} /></button></div>}
+          </div>
+          <nav className="bottom-nav"><button onClick={() => setScreen("list")} className={screen === "list" ? "active" : ""}><FileText size={20} />Relatórios</button><button onClick={() => setScreen("new")} className={screen === "new" ? "active" : ""}><Plus size={20} />Novo</button></nav>
+        </>
+      )}
+    </main>
+  );
+}
