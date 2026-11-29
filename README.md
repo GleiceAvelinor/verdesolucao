@@ -2,6 +2,8 @@
 
 MVP mobile-first para registrar serviços com fotos comparativas Antes/Depois e gerar relatórios PDF.
 
+Consulte o [Manual do Usuário](./MANUAL_DO_USUARIO.md) para as instruções de uso do prestador e do administrador.
+
 ## Estrutura
 
 - `backend/app/domain`: entidades e regras sem dependência de framework, ORM ou PDF.
