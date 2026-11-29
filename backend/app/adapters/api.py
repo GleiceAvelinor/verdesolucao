@@ -48,7 +48,7 @@ from app.infrastructure.repositories import Repositories
 from app.infrastructure.security import security, tokens
 
 initialize_database()
-app = FastAPI(title="Verde Soluções — Relatórios de Campo", version="0.1.0")
+app = FastAPI(title="AVEROTech Soluções — Relatórios de Campo", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",")],

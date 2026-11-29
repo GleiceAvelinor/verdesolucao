@@ -129,7 +129,7 @@ class ReportLabPdfGenerator(PdfGenerator):
             topMargin=92,
             bottomMargin=54,
             title=f"Relatório de Serviço - {report.title}",
-            author="Verde Soluções",
+            author="AVEROTech Soluções",
         )
         base_styles = getSampleStyleSheet()
         body_style = ParagraphStyle(
