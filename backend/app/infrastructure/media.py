@@ -383,7 +383,7 @@ def _draw_report_page_chrome(pdf, document, report: ServiceReport) -> None:
     pdf.saveState()
     pdf.setFillColor(colors.HexColor("#1B5E20"))
     pdf.setFont(_FONT_BOLD, 17)
-    pdf.drawString(margin, height - 39, "Verde Soluções")
+    pdf.drawString(margin, height - 39, "AVEROTech Soluções")
     pdf.setFillColor(colors.HexColor("#526358"))
     pdf.setFont(_FONT_REGULAR, 9)
     pdf.drawString(margin, height - 56, "Relatório de Serviço de Campo")
@@ -416,7 +416,7 @@ def _draw_report_page_chrome(pdf, document, report: ServiceReport) -> None:
     pdf.line(margin, 40, width - margin, 40)
     pdf.setFillColor(colors.HexColor("#68766C"))
     pdf.setFont(_FONT_REGULAR, 8)
-    pdf.drawString(margin, 23, "Verde Soluções • Relatório gerado digitalmente")
+    pdf.drawString(margin, 23, "AVEROTech Soluções • Relatório gerado digitalmente")
     pdf.restoreState()
 
 

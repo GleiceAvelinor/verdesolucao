@@ -1,8 +1,11 @@
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 from PIL import Image
+from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 
 from app.domain.entities import Client, PhotoStage, ReportPhoto, ServiceReport
@@ -100,3 +103,20 @@ def test_pdf_embeds_official_logo_when_asset_is_available():
     pdf = ReportLabPdfGenerator().generate(report, client, lambda _: b"")
 
     assert pdf.count(b"/Subtype /Image") == 1
+
+
+def test_pdf_header_and_footer_use_averotech_brand(monkeypatch):
+    user_id = uuid4()
+    report = ServiceReport.create(user_id, uuid4(), "Serviço", "")
+    pdf_canvas = MagicMock()
+    document = SimpleNamespace(pagesize=A4, leftMargin=42)
+    monkeypatch.setattr(media, "_LOGO_PATH", Path("missing-logo.jpg"))
+
+    media._draw_report_page_chrome(pdf_canvas, document, report)
+
+    drawn_texts = [call.args[2] for call in pdf_canvas.drawString.call_args_list]
+    assert drawn_texts == [
+        "AVEROTech Soluções",
+        "Relatório de Serviço de Campo",
+        "AVEROTech Soluções • Relatório gerado digitalmente",
+    ]
