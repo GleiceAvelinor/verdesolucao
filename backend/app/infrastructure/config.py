@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,13 +37,35 @@ class Settings(BaseSettings):
             raise ValueError("Production requires an S3-compatible object storage configuration.")
         if not all((self.resend_api_key, self.email_from, self.frontend_url)):
             raise ValueError("Production requires a configured transactional email provider.")
-        if self.frontend_url.startswith("http://localhost") or not self.cors_origins:
+        if (
+            self.frontend_url.startswith("http://localhost")
+            or not self.frontend_url.startswith("https://")
+        ):
             raise ValueError("Production requires the public frontend URL and CORS origin.")
-        if any(origin.strip().startswith("http://localhost") for origin in self.cors_origins.split(",")):
-            raise ValueError("Production CORS origins must not include localhost.")
+        origins = self.cors_origin_allowlist
+        if not origins or any("*" in origin for origin in origins):
+            raise ValueError("Production requires explicit CORS origins.")
+        for origin in origins:
+            parsed_origin = urlsplit(origin)
+            if (
+                parsed_origin.scheme != "https"
+                or not parsed_origin.netloc
+                or parsed_origin.path
+                or parsed_origin.query
+                or parsed_origin.fragment
+            ):
+                raise ValueError("Production CORS origins must be HTTPS origins.")
         if not self.admin_email_allowlist:
             raise ValueError("Production requires at least one VERDE_ADMIN_EMAILS address.")
         return self
+
+    @property
+    def cors_origin_allowlist(self) -> tuple[str, ...]:
+        return tuple(
+            origin.strip().rstrip("/")
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        )
 
     @property
     def admin_email_allowlist(self) -> frozenset[str]:

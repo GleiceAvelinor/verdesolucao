@@ -20,6 +20,7 @@ backend/
       admin_dtos.py          # DTOs do painel administrativo
     adapters/
       api.py                 # Rotas FastAPI, schemas HTTP e conversão de erros
+      security.py            # Cabeçalhos de segurança e cache da API
     infrastructure/
       models.py              # Modelos SQLAlchemy
       repositories.py        # Implementações de repositórios e Unit of Work
@@ -45,7 +46,8 @@ frontend/
 
 ```mermaid
 flowchart LR
-  UI["Frontend React + Vite"] --> HTTP["Adaptador HTTP / FastAPI"]
+  UI["Frontend React + Vite"] --> HTTP["FastAPI + CORS / middleware de segurança"]
+  WEBSEC["Headers CSP / Vercel"] -. aplica .-> UI
   HTTP --> UC["Casos de uso"]
   UC --> DOMAIN["Domínio"]
   UC --> PORTS["Portas da aplicação"]
@@ -62,6 +64,14 @@ flowchart LR
 - **Frontend:** apresenta os fluxos e consome a API; as regras de negócio permanecem no backend.
 
 O fluxo normal é **Frontend → API → Caso de uso → Domínio/Portas → Implementações de infraestrutura**. As dependências de código apontam para dentro: o domínio não conhece as camadas externas.
+
+### Camada de segurança
+
+- **Autenticação e autorização:** senhas são armazenadas com Argon2; tokens JWT separam acesso e recuperação de senha, e as rotas verificam identidade, propriedade dos dados e allowlist administrativa.
+- **API:** CORS aceita somente origens configuradas, métodos `GET`, `POST` e `PATCH`, e headers `Authorization` e `Content-Type`. Credenciais por cookie ficam desativadas porque o frontend usa Bearer token. Respostas `/api` usam `Cache-Control: no-store`; também são enviados headers contra MIME sniffing e clickjacking e uma política restritiva de permissões. HSTS é enviado apenas em produção.
+- **Frontend:** `frontend/vercel.json` aplica CSP, HSTS e headers de segurança. A CSP permite chamadas à API hospedada em `*.onrender.com`; se a API usar domínio próprio, atualize `connect-src`.
+- **Configuração de produção:** `VERDE_FRONTEND_URL` e cada origem de `VERDE_CORS_ORIGINS` devem usar HTTPS explícito. Origens wildcard não são aceitas.
+- **Limite operacional:** não há rate limiting distribuído para login e recuperação. Um limitador apenas em memória perderia estado em reinicializações e divergiria entre instâncias; para reduzir brute-force, configure limites no WAF/edge ou um serviço compartilhado antes de ampliar o tráfego público.
 
 ### Fluxos principais
 

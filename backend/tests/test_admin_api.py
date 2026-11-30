@@ -173,6 +173,35 @@ def test_non_admin_cannot_access_admin_overview_or_csv(admin_client):
     ).status_code == 403
 
 
+def test_cors_preflight_allows_only_required_headers_without_credentials(
+    admin_client,
+):
+    allowed_origin = api_module.settings.cors_origin_allowlist[0]
+
+    response = admin_client.options(
+        "/api/auth/login",
+        headers={
+            "Origin": allowed_origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Origin"] == allowed_origin
+    assert "Access-Control-Allow-Credentials" not in response.headers
+    assert response.headers["Access-Control-Allow-Methods"] == "GET, POST, PATCH"
+
+
+def test_api_response_has_security_headers_and_is_not_cached(admin_client):
+    response = admin_client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Cache-Control"] == "no-store"
+
+
 def test_report_location_and_photo_captions_round_trip_and_can_be_edited(
     admin_client, monkeypatch
 ):

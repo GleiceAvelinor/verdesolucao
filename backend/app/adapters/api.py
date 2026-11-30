@@ -12,6 +12,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
+from app.adapters.security import SecurityHeadersMiddleware
 from app.application.admin_use_cases import (
     AdminAuthorization,
     ApproveUserUseCase,
@@ -52,10 +53,14 @@ initialize_database()
 app = FastAPI(title="AVEROTech Soluções — Relatórios de Campo", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",")],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=list(settings.cors_origin_allowlist),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+app.add_middleware(
+    SecurityHeadersMiddleware,
+    enforce_https=settings.environment.lower() == "production",
 )
 
 router = APIRouter(prefix="/api")
