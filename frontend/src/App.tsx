@@ -480,7 +480,7 @@ export default function App() {
       ) : (
         <>
           <header className="topbar">
-            <div className="brand-mark compact"><Leaf size={21} /><span>JI JARDINAGEM <b>SOLUÇÕES</b></span></div>
+            <div className="brand-mark compact"><Leaf size={21} /><span><b>JI JARDINAGEM & PAISAGISMO </b></span></div>
             <button className="icon-button" aria-label="Sair" onClick={() => { api.logout(); setIsAdmin(false); setScreen("auth"); }}><LogOut size={19} /></button>
           </header>
           <div className="content">
