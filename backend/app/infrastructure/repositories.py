@@ -159,10 +159,18 @@ class Repositories:
             raise RuntimeError("Photo disappeared during update.")
         model.caption = photo.caption
 
+    def delete_photo(self, photo_id: UUID) -> None:
+        model = self.session.get(PhotoModel, str(photo_id))
+        if model is None:
+            raise RuntimeError("Photo disappeared during replacement.")
+        self.session.delete(model)
+
     def save_report(self, report: ServiceReport) -> None:
         model = self.session.get(ReportModel, str(report.id))
         if model is None:
             raise RuntimeError("Report disappeared during update.")
+        model.title = report.title
+        model.description = report.description
         model.location_label = report.location_label
         model.status = report.status.value
         model.completed_at = report.completed_at

@@ -1,3 +1,4 @@
+from collections import Counter
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -120,3 +121,45 @@ def test_pdf_header_and_footer_use_averotech_brand(monkeypatch):
         "Relatório de Serviço de Campo",
         "AVEROTech Soluções • Relatório gerado digitalmente",
     ]
+
+
+def test_pdf_fits_at_least_six_photos_on_each_page(monkeypatch):
+    user_id = uuid4()
+    client = Client(uuid4(), user_id, "Cliente de teste")
+    report = ServiceReport.create(user_id, client.id, "Manutenção", "Poda e limpeza")
+    photos = {}
+    image = _jpeg_bytes("green", (320, 240))
+    for pair_index in range(1, 7):
+        for stage in (PhotoStage.BEFORE, PhotoStage.AFTER):
+            key = f"{pair_index}-{stage.value}.jpg"
+            photos[key] = image
+            report.add_photo(
+                ReportPhoto(
+                    uuid4(),
+                    report.id,
+                    pair_index,
+                    stage,
+                    key,
+                    caption=(
+                        f"Canteiro da entrada {stage.value} da poda, "
+                        f"registro comparativo da etapa {pair_index}"
+                    ),
+                ),
+                user_id,
+            )
+    report.complete(user_id)
+
+    page_numbers = []
+    draw_photo = media._PhotoFrame.draw
+
+    def track_photo_page(photo_frame):
+        page_numbers.append(photo_frame.canv.getPageNumber())
+        draw_photo(photo_frame)
+
+    monkeypatch.setattr(media._PhotoFrame, "draw", track_photo_page)
+    pdf = ReportLabPdfGenerator().generate(report, client, photos.__getitem__)
+
+    assert pdf.startswith(b"%PDF-")
+    photo_counts_by_page = Counter(page_numbers)
+    assert photo_counts_by_page
+    assert all(count >= 6 for count in photo_counts_by_page.values())

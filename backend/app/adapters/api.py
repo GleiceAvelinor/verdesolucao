@@ -29,6 +29,7 @@ from app.application.use_cases import (
     ListReportsUseCase,
     RegisterUserUseCase,
     ResetPasswordUseCase,
+    ReopenReportUseCase,
     UpdateReportDetailsUseCase,
     UploadReportPhotoUseCase,
 )
@@ -92,6 +93,8 @@ class ReportPhotoCaptionInput(BaseModel):
 
 
 class ReportUpdateInput(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
     location_label: str | None = Field(max_length=160)
     photos: list[ReportPhotoCaptionInput] = Field(default_factory=list, max_length=100)
 
@@ -334,6 +337,17 @@ def report_details(report_id: UUID, user_id: UserIdDep, session: SessionDep):
         raise error_response(error) from error
 
 
+@router.post("/reports/{report_id}/reopen", response_model=ReportOutput)
+def reopen_report(report_id: UUID, user_id: UserIdDep, session: SessionDep):
+    repo = repositories(session)
+    try:
+        report = ReopenReportUseCase(repo, repo).execute(user_id, report_id)
+        return report_output(report)
+    except DomainError as error:
+        session.rollback()
+        raise error_response(error) from error
+
+
 @router.patch("/reports/{report_id}", response_model=ReportOutput)
 def update_report(
     report_id: UUID,
@@ -346,6 +360,8 @@ def update_report(
         report = UpdateReportDetailsUseCase(repo, repo, repo).execute(
             user_id,
             report_id,
+            payload.title,
+            payload.description,
             payload.location_label,
             [(photo.id, photo.caption) for photo in payload.photos],
         )
@@ -384,6 +400,7 @@ def upload_photo(
     stage: Annotated[PhotoStage, Form()],
     file: Annotated[UploadFile, File()],
     caption: Annotated[str | None, Form(max_length=240)] = None,
+    replace_existing: Annotated[bool, Form()] = False,
 ):
     if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(status_code=415, detail="Envie uma imagem JPEG, PNG ou WebP.")
@@ -396,7 +413,15 @@ def upload_photo(
     try:
         photo = UploadReportPhotoUseCase(
             repo, repo, storage, PillowImageProcessor(), repo
-        ).execute(user_id, report_id, pair_index, stage, BytesIO(content), caption)
+        ).execute(
+            user_id,
+            report_id,
+            pair_index,
+            stage,
+            BytesIO(content),
+            caption,
+            replace_existing,
+        )
         return {
             "id": str(photo.id),
             "pair_index": photo.pair_index,

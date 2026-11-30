@@ -126,8 +126,8 @@ class ReportLabPdfGenerator(PdfGenerator):
             pagesize=A4,
             leftMargin=margin,
             rightMargin=margin,
-            topMargin=92,
-            bottomMargin=54,
+            topMargin=84,
+            bottomMargin=48,
             title=f"Relatório de Serviço - {report.title}",
             author="AVEROTech Soluções",
         )
@@ -148,22 +148,22 @@ class ReportLabPdfGenerator(PdfGenerator):
             fontSize=11,
             leading=14,
             textColor=colors.HexColor("#1B5E20"),
-            spaceBefore=10,
-            spaceAfter=8,
+            spaceBefore=6,
+            spaceAfter=5,
         )
         caption_style = ParagraphStyle(
             "ReportCaption",
             parent=body_style,
-            fontSize=8,
-            leading=11,
+            fontSize=7,
+            leading=9,
             textColor=colors.HexColor("#68766C"),
         )
         label_style = ParagraphStyle(
             "ReportPhotoLabel",
             parent=body_style,
             fontName=_FONT_BOLD,
-            fontSize=8,
-            leading=10,
+            fontSize=7,
+            leading=8,
             alignment=1,
         )
         client_phone = _display_text(client.phone)
@@ -196,7 +196,7 @@ class ReportLabPdfGenerator(PdfGenerator):
                     Paragraph(
                         f'<font name="{_FONT_BOLD}" size="8" color="#526358">'
                         "DESCRIÇÃO DO SERVIÇO EXECUTADO</font>"
-                        f'<br/><br/>{_display_text(report.description)}',
+                        f'<br/>{_display_text(report.description)}',
                         body_style,
                     ),
                     "",
@@ -216,8 +216,8 @@ class ReportLabPdfGenerator(PdfGenerator):
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("LEFTPADDING", (0, 0), (-1, -1), 12),
                     ("RIGHTPADDING", (0, 0), (-1, -1), 12),
-                    ("TOPPADDING", (0, 0), (-1, -1), 10),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+                    ("TOPPADDING", (0, 0), (-1, -1), 7),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
                 ]
             )
         )
@@ -233,15 +233,15 @@ class ReportLabPdfGenerator(PdfGenerator):
         ]
         pairs = [pair for pair in report.pairs if pair.is_complete]
         for pair in pairs:
-            gap = 12
+            gap = 8
             column_width = (document.width - gap) / 2
             before, after = pair.before, pair.after
             photo_table = Table(
                 [
                     [
-                        Paragraph("ANTES", label_style),
+                        Paragraph(f"ETAPA {pair.pair_index} · ANTES", label_style),
                         "",
-                        Paragraph("DEPOIS", label_style),
+                        Paragraph(f"ETAPA {pair.pair_index} · DEPOIS", label_style),
                     ],
                     [
                         _PhotoFrame(before, read_photo, column_width),
@@ -269,9 +269,9 @@ class ReportLabPdfGenerator(PdfGenerator):
                         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                         ("LEFTPADDING", (0, 0), (-1, -1), 0),
                         ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                        ("TOPPADDING", (0, 0), (-1, 0), 6),
-                        ("BOTTOMPADDING", (0, 0), (-1, 0), 6),
-                        ("TOPPADDING", (0, 2), (-1, 2), 5),
+                        ("TOPPADDING", (0, 0), (-1, 0), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, 0), 3),
+                        ("TOPPADDING", (0, 2), (-1, 2), 2),
                         ("BOTTOMPADDING", (0, 2), (-1, 2), 0),
                     ]
                 )
@@ -279,9 +279,8 @@ class ReportLabPdfGenerator(PdfGenerator):
             story.append(
                 KeepTogether(
                     [
-                        Paragraph(f"Etapa {pair.pair_index}", section_style),
                         photo_table,
-                        Spacer(1, 14),
+                        Spacer(1, 6),
                     ]
                 )
             )
@@ -313,7 +312,7 @@ class _PhotoFrame(Flowable):
         photo: ReportPhoto | None,
         read_photo: Callable[[str], bytes],
         width: float,
-        height: float = 174,
+        height: float = 104,
     ):
         super().__init__()
         self.photo = photo

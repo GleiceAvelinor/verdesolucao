@@ -65,6 +65,9 @@ class PhotoRepository(ABC):
     def add_photo(self, photo: ReportPhoto) -> None: ...
 
     @abstractmethod
+    def delete_photo(self, photo_id: UUID) -> None: ...
+
+    @abstractmethod
     def save_photo(self, photo: ReportPhoto) -> None: ...
 
 

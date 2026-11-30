@@ -53,19 +53,19 @@ Os clientes ficam associados à conta do prestador que os cadastrou.
 
 São aceitas imagens JPEG, PNG ou WebP de até 12 MB cada. As imagens são corrigidas pela orientação da câmera, redimensionadas e comprimidas durante o envio.
 
-O botão **Salvar local e legendas** grava o Local / Área e as legendas das fotos que já foram enviadas. Para fotos novas, selecione **Salvar fotos**; a legenda é salva com o arquivo.
+O botão **Salvar alterações** grava o título, a descrição, o Local / Área e as legendas das fotos que já foram enviadas. Para fotos novas ou substituídas, selecione **Salvar fotos**; a legenda é salva com o arquivo.
 
 ### Revisar e gerar o PDF
 
 1. Confira o Local / Área, as fotos e as legendas no detalhe do relatório.
-2. Antes de gerar o documento, corrija os dados necessários: Local / Área e legendas podem ser alterados enquanto o relatório estiver em rascunho.
+2. No rascunho, corrija o título, a descrição, o Local / Área, as legendas ou toque em uma foto salva para substituí-la. Use **Salvar alterações** para gravar os textos e **Salvar fotos** para enviar fotos novas ou substituídas.
 3. É necessário ter ao menos um par completo, com uma foto Antes e uma Depois. Fotos ainda não enviadas não entram no relatório.
 4. Selecione **Gerar PDF**. O relatório será concluído e o arquivo será baixado.
-5. Para um relatório concluído, use **Baixar PDF** para obter outra cópia ou **Compartilhar PDF pelo WhatsApp** para compartilhá-lo.
+5. Para um relatório concluído, use **Baixar PDF** para obter outra cópia ou **Compartilhar PDF pelo WhatsApp** para compartilhá-lo. Se encontrar um erro, selecione **Editar relatório** para reabri-lo, faça as correções e gere o PDF novamente.
 
 O PDF apresenta os dados do serviço, a logo da empresa e os pares Antes/Depois. Se uma legenda estiver vazia, ela não aparece no documento.
 
-**Importante:** depois de gerar o PDF, o relatório fica concluído. Não é possível alterar fotos, legendas ou Local / Área. O título, o cliente e a descrição são definidos na criação e não podem ser editados pela interface. Revise as informações antes de concluir.
+**Importante:** ao reabrir um relatório concluído, ele volta para rascunho até que o novo PDF seja gerado. Os arquivos PDF já baixados não são alterados; baixe ou compartilhe novamente a versão atualizada.
 
 ### Consultar relatórios
 
@@ -103,7 +103,7 @@ O painel administrativo é de consulta para clientes e relatórios: não permite
 - **“A conta aguarda autorização”**: solicite a liberação ao administrador e tente entrar novamente depois.
 - **Não consigo gerar o PDF**: confirme que enviou pelo menos um par completo de fotos Antes/Depois.
 - **A imagem foi recusada**: use JPEG, PNG ou WebP e mantenha o arquivo abaixo de 12 MB.
-- **Preciso corrigir um relatório concluído**: o sistema não permite editar relatórios concluídos. Entre em contato com a empresa para decidir como registrar a correção.
+- **Preciso corrigir um relatório concluído**: abra o relatório, selecione **Editar relatório**, salve as alterações e gere um novo PDF.
 - **Não vejo o painel administrativo**: somente e-mails autorizados pela configuração administrativa têm acesso.
 
 ## 5. Boas práticas

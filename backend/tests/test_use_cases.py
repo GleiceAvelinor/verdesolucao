@@ -2,7 +2,11 @@ from uuid import uuid4
 
 import pytest
 
-from app.application.use_cases import CreateReportUseCase, GenerateReportPdfUseCase
+from app.application.use_cases import (
+    CreateReportUseCase,
+    GenerateReportPdfUseCase,
+    ReopenReportUseCase,
+)
 from app.domain.entities import Client, PhotoStage, ReportPhoto, ServiceReport
 from app.domain.errors import NotFoundError
 
@@ -99,4 +103,26 @@ def test_completed_report_can_generate_the_pdf_again():
     ).execute(user_id, report.id)
 
     assert pdf == b"%PDF-test"
+    assert uow.committed
+
+
+def test_reopen_report_returns_completed_report_to_draft():
+    user_id = uuid4()
+    report = ServiceReport.create(user_id, uuid4(), "Serviço", "")
+    report.add_photo(
+        ReportPhoto(uuid4(), report.id, 1, PhotoStage.BEFORE, "before.jpg"), user_id
+    )
+    report.add_photo(
+        ReportPhoto(uuid4(), report.id, 1, PhotoStage.AFTER, "after.jpg"), user_id
+    )
+    report.complete(user_id)
+    reports = FakeReports()
+    reports.report = report
+    uow = FakeUnitOfWork()
+
+    reopened = ReopenReportUseCase(reports, uow).execute(user_id, report.id)
+
+    assert reopened.status.value == "draft"
+    assert reopened.completed_at is None
+    assert reports.saved[-1] is report
     assert uow.committed

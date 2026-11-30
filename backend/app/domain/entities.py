@@ -18,6 +18,18 @@ class ReportStatus(StrEnum):
     COMPLETED = "completed"
 
 
+def _normalize_report_details(title: str, description: str) -> tuple[str, str]:
+    title = title.strip()
+    description = description.strip()
+    if not title:
+        raise ValidationError("O título do serviço é obrigatório.")
+    if len(title) > 120:
+        raise ValidationError("O título deve ter no máximo 120 caracteres.")
+    if len(description) > 2000:
+        raise ValidationError("A descrição deve ter no máximo 2000 caracteres.")
+    return title, description
+
+
 @dataclass(frozen=True)
 class User:
     id: UUID
@@ -78,15 +90,8 @@ class ServiceReport:
         description: str,
         location_label: str | None = None,
     ) -> ServiceReport:
-        title = title.strip()
-        description = description.strip()
+        title, description = _normalize_report_details(title, description)
         location_label = (location_label or "").strip() or None
-        if not title:
-            raise ValidationError("O título do serviço é obrigatório.")
-        if len(title) > 120:
-            raise ValidationError("O título deve ter no máximo 120 caracteres.")
-        if len(description) > 2000:
-            raise ValidationError("A descrição deve ter no máximo 2000 caracteres.")
         if location_label is not None and len(location_label) > 160:
             raise ValidationError("O local deve ter no máximo 160 caracteres.")
         return cls(
@@ -103,15 +108,8 @@ class ServiceReport:
             raise ForbiddenError("Você não tem acesso a este relatório.")
 
     def add_photo(self, photo: ReportPhoto, user_id: UUID) -> None:
-        self.assert_owned_by(user_id)
-        if self.status is not ReportStatus.DRAFT:
-            raise InvalidStateError("Não é possível alterar um relatório concluído.")
-        if photo.report_id != self.id:
-            raise ValidationError("A foto não pertence a este relatório.")
-        if photo.pair_index < 1:
-            raise ValidationError("O índice do par deve ser maior que zero.")
-        if photo.caption is not None and len(photo.caption) > 240:
-            raise ValidationError("A legenda deve ter no máximo 240 caracteres.")
+        self._assert_editable(user_id)
+        self._validate_photo(photo)
         if any(
             item.pair_index == photo.pair_index and item.stage == photo.stage
             for item in self.photos
@@ -119,10 +117,52 @@ class ServiceReport:
             raise ValidationError("Esta etapa do par já possui uma foto.")
         self.photos.append(photo)
 
-    def update_location_label(self, user_id: UUID, location_label: str | None) -> None:
+    def replace_photo(self, photo: ReportPhoto, user_id: UUID) -> ReportPhoto:
+        self._assert_editable(user_id)
+        self._validate_photo(photo)
+        for index, existing in enumerate(self.photos):
+            if existing.pair_index == photo.pair_index and existing.stage == photo.stage:
+                self.photos[index] = photo
+                return existing
+        raise ValidationError("Não existe uma foto nesta etapa para substituir.")
+
+    def update_details(
+        self,
+        user_id: UUID,
+        title: str | None,
+        description: str | None,
+    ) -> None:
+        self._assert_editable(user_id)
+        normalized_title = self.title if title is None else title.strip()
+        normalized_description = (
+            self.description if description is None else description.strip()
+        )
+        self.title, self.description = _normalize_report_details(
+            normalized_title, normalized_description
+        )
+
+    def reopen(self, user_id: UUID) -> None:
+        self.assert_owned_by(user_id)
+        if self.status is not ReportStatus.COMPLETED:
+            raise InvalidStateError("Somente relatórios concluídos podem ser reabertos.")
+        self.status = ReportStatus.DRAFT
+        self.completed_at = None
+
+    def _assert_editable(self, user_id: UUID) -> None:
         self.assert_owned_by(user_id)
         if self.status is not ReportStatus.DRAFT:
-            raise InvalidStateError("Não é possível alterar um relatório concluído.")
+            raise InvalidStateError("Reabra o relatório antes de alterá-lo.")
+
+    def _validate_photo(self, photo: ReportPhoto) -> None:
+        if photo.report_id != self.id:
+            raise ValidationError("A foto não pertence a este relatório.")
+        if photo.pair_index < 1:
+            raise ValidationError("O índice do par deve ser maior que zero.")
+        if photo.caption is not None and len(photo.caption) > 240:
+            raise ValidationError("A legenda deve ter no máximo 240 caracteres.")
+
+    def update_location_label(self, user_id: UUID, location_label: str | None) -> None:
+        self._assert_editable(user_id)
         normalized = (location_label or "").strip() or None
         if normalized is not None and len(normalized) > 160:
             raise ValidationError("O local deve ter no máximo 160 caracteres.")
@@ -131,9 +171,7 @@ class ServiceReport:
     def update_photo_caption(
         self, user_id: UUID, photo_id: UUID, caption: str | None
     ) -> ReportPhoto:
-        self.assert_owned_by(user_id)
-        if self.status is not ReportStatus.DRAFT:
-            raise InvalidStateError("Não é possível alterar um relatório concluído.")
+        self._assert_editable(user_id)
         normalized = (caption or "").strip() or None
         if normalized is not None and len(normalized) > 240:
             raise ValidationError("A legenda deve ter no máximo 240 caracteres.")

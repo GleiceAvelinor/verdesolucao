@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, FileText, LayoutDashboard, Leaf, LogOut, Plus, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, FileText, LayoutDashboard, Leaf, LogOut, Pencil, Plus, X } from "lucide-react";
 import { api, Client, getToken, Report } from "./api";
 import AdminPanel from "./AdminPanel";
 
@@ -205,6 +205,7 @@ export default function App() {
             "before",
             pair.before,
             photoCaptions[captionKey(pair.pair_index, "before")] ?? "",
+            Boolean(selected.pairs.find((saved) => saved.pair_index === pair.pair_index)?.before),
           );
           setPhotos((items) => items.map((item) => item.pair_index === pair.pair_index ? { ...item, before: undefined } : item));
         }
@@ -215,12 +216,15 @@ export default function App() {
             "after",
             pair.after,
             photoCaptions[captionKey(pair.pair_index, "after")] ?? "",
+            Boolean(selected.pairs.find((saved) => saved.pair_index === pair.pair_index)?.after),
           );
           setPhotos((items) => items.map((item) => item.pair_index === pair.pair_index ? { ...item, after: undefined } : item));
         }
       }
       const fresh = await api.report(selected.id);
       setSelected(fresh);
+      setTitle(fresh.title);
+      setDescription(fresh.description);
       setLocationLabel(fresh.location_label ?? "");
       setPhotoCaptions(captionsFor(fresh));
       setPhotos([]);
@@ -254,8 +258,16 @@ export default function App() {
           }]
         : []),
     ]);
-    const updated = await api.updateReport(selected.id, locationLabel, savedPhotos);
+    const updated = await api.updateReport(
+      selected.id,
+      title,
+      description,
+      locationLabel,
+      savedPhotos,
+    );
     setSelected(updated);
+    setTitle(updated.title);
+    setDescription(updated.description);
     setLocationLabel(updated.location_label ?? "");
     setPhotoCaptions(captionsFor(updated));
     return updated;
@@ -267,7 +279,7 @@ export default function App() {
     setError("");
     try {
       await persistReportDetails();
-      setNotice("Local e legendas salvos.");
+      setNotice("Alterações salvas.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -290,6 +302,8 @@ export default function App() {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       const fresh = await api.report(selected.id);
       setSelected(fresh);
+      setTitle(fresh.title);
+      setDescription(fresh.description);
       setLocationLabel(fresh.location_label ?? "");
       setPhotoCaptions(captionsFor(fresh));
       await loadDashboard();
@@ -341,6 +355,8 @@ export default function App() {
       }
       const fresh = await api.report(selected.id);
       setSelected(fresh);
+      setTitle(fresh.title);
+      setDescription(fresh.description);
       setLocationLabel(fresh.location_label ?? "");
       setPhotoCaptions(captionsFor(fresh));
       await loadDashboard();
@@ -355,10 +371,33 @@ export default function App() {
   function openReport(report: Report) {
     setSelected(report);
     setPhotos([]);
+    setTitle(report.title);
+    setDescription(report.description);
     setLocationLabel(report.location_label ?? "");
     setPhotoCaptions(captionsFor(report));
     setError("");
     setScreen("detail");
+  }
+
+  async function reopenReport() {
+    if (!selected) return;
+    setLoading(true);
+    setError("");
+    try {
+      const report = await api.reopenReport(selected.id);
+      setSelected(report);
+      setTitle(report.title);
+      setDescription(report.description);
+      setLocationLabel(report.location_label ?? "");
+      setPhotoCaptions(captionsFor(report));
+      setPhotos([]);
+      setNotice("Relatório reaberto para correção. Gere o PDF novamente para concluir.");
+      await loadDashboard();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   const clientName = (id: string) => clients.find((client) => client.id === id)?.name ?? "Cliente";
@@ -369,18 +408,23 @@ export default function App() {
     photo?: Report["pairs"][number]["before"],
   ) => (
     <div className="photo-slot" key={stage}>
-      {photo ? (
+      {selected?.status === "draft" ? (
+        <label className={`photo-tile ${file ? "selected" : ""}`}>
+          {file ? null : photo && photoUrls[photo.id] ? (
+            <img className="photo-preview" src={photoUrls[photo.id]} alt={`Etapa ${pairIndex}, ${stage}`} />
+          ) : null}
+          <span className="photo-stage">{stage === "before" ? "ANTES" : "DEPOIS"}</span>
+          <span className="photo-prompt">
+            {file?.name ?? (photo ? "Foto salva — toque para substituir" : "Toque para fotografar")}
+          </span>
+          <span className="photo-action"><Plus size={17} /> {file || photo ? "Trocar foto" : "Adicionar foto"}</span>
+          <input type="file" accept="image/*" capture="environment" onChange={(e) => choosePhoto(pairIndex, stage, e)} />
+        </label>
+      ) : photo ? (
         <div className="saved-tile has-photo">
           {photoUrls[photo.id] ? <img className="photo-preview" src={photoUrls[photo.id]} alt={`Etapa ${pairIndex}, ${stage}`} /> : <Check size={18} />}
           <span>{stage === "before" ? "Antes" : "Depois"}</span>
         </div>
-      ) : selected?.status === "draft" ? (
-        <label className={`photo-tile ${file ? "selected" : ""}`}>
-          <input type="file" accept="image/*" capture="environment" onChange={(e) => choosePhoto(pairIndex, stage, e)} />
-          <span className="photo-stage">{stage === "before" ? "ANTES" : "DEPOIS"}</span>
-          <span className="photo-prompt">{file ? file.name : "Toque para fotografar"}</span>
-          <span className="photo-action"><Plus size={17} /> {file ? "Trocar foto" : "Adicionar foto"}</span>
-        </label>
       ) : <div className="saved-tile"><X size={18} /> Foto pendente</div>}
       {selected?.status === "draft" ? (
         <label className="photo-caption-field">Legenda / Identificação da foto
@@ -466,7 +510,15 @@ export default function App() {
             </section>}
             {screen === "detail" && selected && <section className="form-page">
               <button className="back-button" onClick={() => { setSelected(null); setPhotoUrls({}); setScreen("list"); loadDashboard().catch((e: Error) => setError(e.message)); }}><ArrowLeft size={17} /> Relatórios</button>
-              <div className="detail-heading"><div><p className="eyebrow">{clientName(selected.client_id)}</p><h1>{selected.title}</h1><p className="muted">{selected.description || "Sem descrição"} · {new Date(selected.created_at).toLocaleDateString("pt-BR")}</p></div><span className={`status ${selected.status}`}>{selected.status === "draft" ? "Rascunho" : "Concluído"}</span></div>
+              <div className="detail-heading"><div><p className="eyebrow">{clientName(selected.client_id)}</p>
+                {selected.status === "draft" ? (
+                  <div className="stack detail-edit-fields">
+                    <label>Serviço realizado<input value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={120} /></label>
+                    <label>Descrição <span className="optional">opcional</span><textarea rows={3} value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} /></label>
+                  </div>
+                ) : <><h1>{selected.title}</h1><p className="muted">{selected.description || "Sem descrição"} · {new Date(selected.created_at).toLocaleDateString("pt-BR")}</p></>}
+              </div><span className={`status ${selected.status}`}>{selected.status === "draft" ? "Rascunho" : "Concluído"}</span></div>
+              {selected.status === "completed" && <button className="button secondary full" onClick={reopenReport} disabled={loading}><Pencil size={17} /> Editar relatório</button>}
               {selected.status === "draft" ? <label className="report-location-field">Local / Área
                 <input value={locationLabel} onChange={(event) => setLocationLabel(event.target.value)} placeholder="Ex.: Jardim frontal, Canteiro lateral, Área da piscina" maxLength={160} />
               </label> : <p className="report-location-summary"><strong>Local / Área:</strong> {selected.location_label || "—"}</p>}
@@ -483,8 +535,8 @@ export default function App() {
                   <span className="pair-label">Etapa {pair.pair_index}</span><div className="pair-tiles">{photoTile(pair.pair_index, "before", pair.before)}{photoTile(pair.pair_index, "after", pair.after)}</div>
                 </div>)}
               </div>
-              {selected.status === "draft" && <div className="photo-actions"><button className="button secondary" onClick={addPhotoPair}><Plus size={17} /> Adicionar etapa</button><button className="button secondary" onClick={saveReportDetails} disabled={loading}>Salvar local e legendas</button><button className="button primary" onClick={uploadAndRefresh} disabled={loading || !photos.some((p) => p.before || p.after)}>{loading ? "Salvando..." : "Salvar fotos"} <Check size={17} /></button></div>}
-              <div className="pdf-panel"><div className="pdf-icon"><FileText /></div><div><strong>{selected.status === "completed" ? "Relatório concluído" : "Pronto para gerar o PDF?"}</strong><p>{selected.status === "completed" ? "Seu PDF está pronto para baixar ou compartilhar." : "É necessário pelo menos um par completo de fotos."}</p></div><button className="button primary" onClick={downloadPdf} disabled={loading}>{loading ? "Gerando..." : selected.status === "completed" ? "Baixar PDF" : "Gerar PDF"} <ArrowRight size={17} /></button></div>
+              {selected.status === "draft" && <div className="photo-actions"><button className="button secondary" onClick={addPhotoPair}><Plus size={17} /> Adicionar etapa</button><button className="button secondary" onClick={saveReportDetails} disabled={loading}>Salvar alterações</button><button className="button primary" onClick={uploadAndRefresh} disabled={loading || !photos.some((p) => p.before || p.after)}>{loading ? "Salvando..." : "Salvar fotos"} <Check size={17} /></button></div>}
+              <div className="pdf-panel"><div className="pdf-icon"><FileText /></div><div><strong>{selected.status === "completed" ? "Relatório concluído" : "Pronto para gerar o PDF?"}</strong><p>{selected.status === "completed" ? "Seu PDF está pronto para baixar ou compartilhar." : photos.some((pair) => pair.before || pair.after) ? "Salve as fotos selecionadas antes de gerar o PDF." : "É necessário pelo menos um par completo de fotos."}</p></div><button className="button primary" onClick={downloadPdf} disabled={loading || (selected.status === "draft" && photos.some((pair) => pair.before || pair.after))}>{loading ? "Gerando..." : selected.status === "completed" ? "Baixar PDF" : "Gerar PDF"} <ArrowRight size={17} /></button></div>
               {selected.status === "completed" && <button className="button whatsapp full" onClick={sharePdf} disabled={loading}>Compartilhar PDF pelo WhatsApp</button>}
             </section>}
             {screen === "admin" && isAdmin && <AdminPanel onBack={() => { setScreen("list"); loadDashboard().catch((e: Error) => setError(e.message)); }} />}

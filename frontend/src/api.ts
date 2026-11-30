@@ -105,14 +105,23 @@ export const api = {
       body: JSON.stringify({ client_id, title, description, location_label: location_label || null }),
     }),
   report: (id: string) => request<Report>(`/reports/${id}`),
+  reopenReport: (id: string) =>
+    request<Report>(`/reports/${id}/reopen`, { method: "POST" }),
   updateReport: (
     id: string,
+    title: string,
+    description: string,
     location_label: string,
     photos: Array<{ id: string; caption: string | null }>,
   ) =>
     request<Report>(`/reports/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ location_label: location_label || null, photos }),
+      body: JSON.stringify({
+        title,
+        description,
+        location_label: location_label || null,
+        photos,
+      }),
     }),
   adminOverview: (filters: AdminFilters = {}) => {
     const query = new URLSearchParams();
@@ -152,12 +161,14 @@ export const api = {
     stage: "before" | "after",
     file: File,
     caption: string,
+    replaceExisting = false,
   ) => {
     const form = new FormData();
     form.append("pair_index", String(pair_index));
     form.append("stage", stage);
     form.append("file", file);
     form.append("caption", caption);
+    form.append("replace_existing", String(replaceExisting));
     await request(`/reports/${id}/photos`, { method: "POST", body: form });
   },
   async pdf(id: string) {

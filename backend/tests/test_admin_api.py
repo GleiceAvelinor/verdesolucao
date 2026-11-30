@@ -258,3 +258,119 @@ def test_report_location_and_photo_captions_round_trip_and_can_be_edited(
     schemas = admin_client.get("/openapi.json").json()["components"]["schemas"]
     assert "location_label" in schemas["ReportOutput"]["properties"]
     assert "caption" in schemas["ReportPhotoOutput"]["properties"]
+
+
+def test_completed_report_can_be_reopened_corrected_and_regenerated(
+    admin_client, monkeypatch
+):
+    class MemoryStorage:
+        def __init__(self):
+            self.items = {}
+
+        def save(self, key, content):
+            self.items[key] = content
+
+        def read(self, key):
+            return self.items[key]
+
+        def delete(self, key):
+            self.items.pop(key, None)
+
+    storage = MemoryStorage()
+    monkeypatch.setattr(api_module, "storage", storage)
+    register(admin_client, "admin@example.com")
+    token = login(admin_client, "admin@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    client_response = admin_client.post(
+        "/api/clients",
+        headers=headers,
+        json={"name": "Jardim da Ana"},
+    )
+    report_response = admin_client.post(
+        "/api/reports",
+        headers=headers,
+        json={
+            "client_id": client_response.json()["id"],
+            "title": "Poda",
+            "description": "Descrição inicial",
+        },
+    )
+    report_id = report_response.json()["id"]
+
+    def image_bytes(color: str) -> bytes:
+        image = BytesIO()
+        Image.new("RGB", (20, 20), color).save(image, format="JPEG")
+        return image.getvalue()
+
+    photo_ids = {}
+    for stage in ("before", "after"):
+        response = admin_client.post(
+            f"/api/reports/{report_id}/photos",
+            headers=headers,
+            data={"pair_index": "1", "stage": stage},
+            files={"file": (f"{stage}.jpg", image_bytes("green"), "image/jpeg")},
+        )
+        assert response.status_code == 201
+        photo_ids[stage] = response.json()["id"]
+
+    first_pdf = admin_client.post(f"/api/reports/{report_id}/pdf", headers=headers)
+    assert first_pdf.status_code == 200
+    assert first_pdf.content.startswith(b"%PDF-")
+    completed = admin_client.get(
+        f"/api/reports/{report_id}", headers=headers
+    ).json()
+    assert completed["status"] == "completed"
+    assert completed["completed_at"] is not None
+
+    reopened = admin_client.post(
+        f"/api/reports/{report_id}/reopen", headers=headers
+    )
+    assert reopened.status_code == 200
+    assert reopened.json()["status"] == "draft"
+    assert reopened.json()["completed_at"] is None
+
+    update_response = admin_client.patch(
+        f"/api/reports/{report_id}",
+        headers=headers,
+        json={
+            "title": "Poda corrigida",
+            "description": "Descrição atualizada",
+            "location_label": "Jardim frontal",
+            "photos": [
+                {"id": photo_ids["before"], "caption": "Antes corrigido"},
+                {"id": photo_ids["after"], "caption": "Depois corrigido"},
+            ],
+        },
+    )
+    assert update_response.status_code == 200
+
+    old_storage_keys = set(storage.items)
+    replacement = admin_client.post(
+        f"/api/reports/{report_id}/photos",
+        headers=headers,
+        data={
+            "pair_index": "1",
+            "stage": "before",
+            "caption": "Foto antes substituída",
+            "replace_existing": "true",
+        },
+        files={"file": ("before-new.jpg", image_bytes("blue"), "image/jpeg")},
+    )
+    assert replacement.status_code == 201
+    assert replacement.json()["id"] != photo_ids["before"]
+    assert replacement.json()["caption"] == "Foto antes substituída"
+    assert len(storage.items) == 2
+    assert len(old_storage_keys.intersection(storage.items)) == 1
+
+    updated_pdf = admin_client.post(f"/api/reports/{report_id}/pdf", headers=headers)
+    assert updated_pdf.status_code == 200
+    assert updated_pdf.content.startswith(b"%PDF-")
+    updated = admin_client.get(
+        f"/api/reports/{report_id}", headers=headers
+    ).json()
+    assert updated["title"] == "Poda corrigida"
+    assert updated["description"] == "Descrição atualizada"
+    assert updated["location_label"] == "Jardim frontal"
+    assert updated["status"] == "completed"
+    assert updated["completed_at"] is not None
+    assert updated["pairs"][0]["before"]["id"] == replacement.json()["id"]

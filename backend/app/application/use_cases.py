@@ -167,12 +167,15 @@ class UpdateReportDetailsUseCase:
         self,
         user_id: UUID,
         report_id: UUID,
+        title: str | None,
+        description: str | None,
         location_label: str | None,
         photo_captions: list[tuple[UUID, str | None]],
     ) -> ServiceReport:
         report = self.reports.get_report_owned(report_id, user_id)
         if report is None:
             raise NotFoundError("Relatório não encontrado.")
+        report.update_details(user_id, title, description)
         report.update_location_label(user_id, location_label)
         updated_photos = [
             report.update_photo_caption(user_id, photo_id, caption)
@@ -181,6 +184,21 @@ class UpdateReportDetailsUseCase:
         self.reports.save_report(report)
         for photo in updated_photos:
             self.photos.save_photo(photo)
+        self.uow.commit()
+        return report
+
+
+class ReopenReportUseCase:
+    def __init__(self, reports: ReportRepository, uow: UnitOfWork):
+        self.reports = reports
+        self.uow = uow
+
+    def execute(self, user_id: UUID, report_id: UUID) -> ServiceReport:
+        report = self.reports.get_report_owned(report_id, user_id)
+        if report is None:
+            raise NotFoundError("Relatório não encontrado.")
+        report.reopen(user_id)
+        self.reports.save_report(report)
         self.uow.commit()
         return report
 
@@ -227,6 +245,7 @@ class UploadReportPhotoUseCase:
         stage: PhotoStage,
         source: BinaryIO,
         caption: str | None = None,
+        replace_existing: bool = False,
     ) -> ReportPhoto:
         report = self.reports.get_report_owned(report_id, user_id)
         if report is None:
@@ -239,10 +258,18 @@ class UploadReportPhotoUseCase:
             f"photos/{uuid4()}.jpg",
             caption=(caption or "").strip() or None,
         )
-        report.add_photo(photo, user_id)
+        replaced_photo = (
+            report.replace_photo(photo, user_id)
+            if replace_existing
+            else None
+        )
+        if not replace_existing:
+            report.add_photo(photo, user_id)
         content = self.image_processor.process(source)
         try:
             self.storage.save(photo.storage_key, content)
+            if replaced_photo:
+                self.photos.delete_photo(replaced_photo.id)
             self.photos.add_photo(photo)
             self.reports.save_report(report)
             self.uow.commit()
@@ -250,6 +277,8 @@ class UploadReportPhotoUseCase:
             self.uow.rollback()
             self.storage.delete(photo.storage_key)
             raise
+        if replaced_photo:
+            self.storage.delete(replaced_photo.storage_key)
         return photo
 
 
