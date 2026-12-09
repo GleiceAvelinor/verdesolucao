@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -27,6 +28,16 @@ def to_client(model: ClientModel) -> Client:
     return Client(UUID(model.id), UUID(model.user_id), model.name, model.phone)
 
 
+def _ensure_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _ensure_optional_utc(value: datetime | None) -> datetime | None:
+    return _ensure_utc(value) if value is not None else None
+
+
 def to_report(model: ReportModel) -> ServiceReport:
     return ServiceReport(
         id=UUID(model.id),
@@ -35,8 +46,8 @@ def to_report(model: ReportModel) -> ServiceReport:
         title=model.title,
         description=model.description,
         status=ReportStatus(model.status),
-        created_at=model.created_at,
-        completed_at=model.completed_at,
+        created_at=_ensure_utc(model.created_at),
+        completed_at=_ensure_optional_utc(model.completed_at),
         location_label=model.location_label,
         photos=[
             ReportPhoto(
@@ -45,7 +56,7 @@ def to_report(model: ReportModel) -> ServiceReport:
                 photo.pair_index,
                 PhotoStage(photo.stage),
                 photo.storage_key,
-                photo.created_at,
+                _ensure_utc(photo.created_at),
                 photo.caption,
             )
             for photo in model.photos
@@ -162,7 +173,7 @@ class Repositories:
     def delete_photo(self, photo_id: UUID) -> None:
         model = self.session.get(PhotoModel, str(photo_id))
         if model is None:
-            raise RuntimeError("Photo disappeared during replacement.")
+            raise RuntimeError("Photo disappeared before deletion.")
         self.session.delete(model)
 
     def save_report(self, report: ServiceReport) -> None:
@@ -341,7 +352,7 @@ class Repositories:
             row[6],
             row[7],
             row[8],
-            row[9],
-            row[10],
+            _ensure_utc(row[9]),
+            _ensure_optional_utc(row[10]),
             row[11],
         )

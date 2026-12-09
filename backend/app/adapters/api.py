@@ -20,9 +20,11 @@ from app.application.admin_use_cases import (
     GetAdminDashboardUseCase,
 )
 from app.application.use_cases import (
+    _UNSET,
     AuthenticateUserUseCase,
     CreateClientUseCase,
     CreateReportUseCase,
+    DeleteReportPhotoUseCase,
     ForgotLoginUseCase,
     GenerateReportPdfUseCase,
     GetReportDetailsUseCase,
@@ -55,7 +57,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.cors_origin_allowlist),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 app.add_middleware(
@@ -100,7 +102,7 @@ class ReportPhotoCaptionInput(BaseModel):
 class ReportUpdateInput(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
-    location_label: str | None = Field(max_length=160)
+    location_label: str | None = Field(default=None, max_length=160)
     photos: list[ReportPhotoCaptionInput] = Field(default_factory=list, max_length=100)
 
 
@@ -191,11 +193,12 @@ def user_output(user) -> dict:
 
 
 def admin_user_output(user_id: UUID, session: Session) -> dict:
-    user = repositories(session).get(user_id)
+    repo = repositories(session)
+    user = repo.get(user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
     is_admin = AdminAuthorization(
-        repositories(session), settings.admin_email_allowlist
+        repo, settings.admin_email_allowlist
     ).is_admin(user_id)
     return {"id": str(user.id), "email": user.email, "is_admin": is_admin}
 
@@ -273,7 +276,7 @@ def current_user(user_id: UserIdDep, session: SessionDep):
 def forgot(payload: ForgotRequest, session: SessionDep):
     notifications = (
         ResendNotifications()
-        if settings.resend_api_key
+        if settings.resend_api_key and settings.email_from
         else ConsoleNotifications()
     )
     ForgotLoginUseCase(repositories(session), notifications, tokens).execute(payload.email)
@@ -361,13 +364,18 @@ def update_report(
     session: SessionDep,
 ):
     repo = repositories(session)
+    location_label = (
+        payload.location_label
+        if "location_label" in payload.model_fields_set
+        else _UNSET
+    )
     try:
         report = UpdateReportDetailsUseCase(repo, repo, repo).execute(
             user_id,
             report_id,
             payload.title,
             payload.description,
-            payload.location_label,
+            location_label,
             [(photo.id, photo.caption) for photo in payload.photos],
         )
         return report_output(report)
@@ -407,7 +415,8 @@ def upload_photo(
     caption: Annotated[str | None, Form(max_length=240)] = None,
     replace_existing: Annotated[bool, Form()] = False,
 ):
-    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    if content_type not in {"image/jpeg", "image/jpg", "image/png", "image/webp"}:
         raise HTTPException(status_code=415, detail="Envie uma imagem JPEG, PNG ou WebP.")
     content = file.file.read(12 * 1024 * 1024 + 1)
     if len(content) > 12 * 1024 * 1024:
@@ -434,6 +443,28 @@ def upload_photo(
             "caption": photo.caption,
         }
     except DomainError as error:
+        session.rollback()
+        raise error_response(error) from error
+
+
+@router.delete(
+    "/reports/{report_id}/photos/{photo_id}",
+    status_code=204,
+)
+def delete_report_photo(
+    report_id: UUID,
+    photo_id: UUID,
+    user_id: UserIdDep,
+    session: SessionDep,
+):
+    repo = repositories(session)
+    try:
+        DeleteReportPhotoUseCase(repo, repo, storage, repo).execute(
+            user_id, report_id, photo_id
+        )
+        return Response(status_code=204)
+    except DomainError as error:
+        session.rollback()
         raise error_response(error) from error
 
 
@@ -444,7 +475,11 @@ def generate_pdf(report_id: UUID, user_id: UserIdDep, session: SessionDep):
         content = GenerateReportPdfUseCase(
             repo, repo, storage, ReportLabPdfGenerator(), repo
         ).execute(user_id, report_id)
+    except FileNotFoundError as error:
+        session.rollback()
+        raise HTTPException(status_code=404, detail="Arquivo de foto não encontrado.") from error
     except DomainError as error:
+        session.rollback()
         raise error_response(error) from error
     return Response(
         content=content,
@@ -548,7 +583,7 @@ def approve_admin_user(user_id: UUID, actor_id: UserIdDep, session: SessionDep):
 
 def _csv_safe(value) -> str:
     text = "" if value is None else str(value)
-    if text.lstrip().startswith(("=", "+", "-", "@")):
+    if text.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
         return "'" + text
     return text
 

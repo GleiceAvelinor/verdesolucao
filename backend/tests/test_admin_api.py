@@ -173,24 +173,27 @@ def test_non_admin_cannot_access_admin_overview_or_csv(admin_client):
     ).status_code == 403
 
 
-def test_cors_preflight_allows_only_required_headers_without_credentials(
+def test_cors_preflight_allows_photo_deletion_without_credentials(
     admin_client,
 ):
     allowed_origin = api_module.settings.cors_origin_allowlist[0]
 
     response = admin_client.options(
-        "/api/auth/login",
+        "/api/reports/00000000-0000-0000-0000-000000000001/photos/"
+        "00000000-0000-0000-0000-000000000002",
         headers={
             "Origin": allowed_origin,
-            "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "authorization,content-type",
+            "Access-Control-Request-Method": "DELETE",
+            "Access-Control-Request-Headers": "authorization",
         },
     )
 
     assert response.status_code == 200
     assert response.headers["Access-Control-Allow-Origin"] == allowed_origin
     assert "Access-Control-Allow-Credentials" not in response.headers
-    assert response.headers["Access-Control-Allow-Methods"] == "GET, POST, PATCH"
+    assert response.headers["Access-Control-Allow-Methods"] == (
+        "GET, POST, PATCH, DELETE"
+    )
 
 
 def test_api_response_has_security_headers_and_is_not_cached(admin_client):
@@ -403,3 +406,187 @@ def test_completed_report_can_be_reopened_corrected_and_regenerated(
     assert updated["status"] == "completed"
     assert updated["completed_at"] is not None
     assert updated["pairs"][0]["before"]["id"] == replacement.json()["id"]
+
+
+def test_report_photo_can_be_deleted_only_while_editing(admin_client, monkeypatch):
+    class MemoryStorage:
+        def __init__(self):
+            self.items = {}
+
+        def save(self, key, content):
+            self.items[key] = content
+
+        def read(self, key):
+            return self.items[key]
+
+        def delete(self, key):
+            self.items.pop(key, None)
+
+    storage = MemoryStorage()
+    monkeypatch.setattr(api_module, "storage", storage)
+    register(admin_client, "admin@example.com")
+    token = login(admin_client, "admin@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    client_response = admin_client.post(
+        "/api/clients",
+        headers=headers,
+        json={"name": "Jardim da Ana"},
+    )
+    report_response = admin_client.post(
+        "/api/reports",
+        headers=headers,
+        json={
+            "client_id": client_response.json()["id"],
+            "title": "Manutenção",
+            "description": "",
+        },
+    )
+    report_id = report_response.json()["id"]
+    image = BytesIO()
+    Image.new("RGB", (20, 20), "green").save(image, format="JPEG")
+
+    photo_ids = {}
+    for stage in ("before", "after"):
+        response = admin_client.post(
+            f"/api/reports/{report_id}/photos",
+            headers=headers,
+            data={"pair_index": "1", "stage": stage},
+            files={"file": (f"{stage}.jpg", image.getvalue(), "image/jpeg")},
+        )
+        assert response.status_code == 201
+        photo_ids[stage] = response.json()["id"]
+
+    complete_response = admin_client.post(
+        f"/api/reports/{report_id}/pdf",
+        headers=headers,
+    )
+    assert complete_response.status_code == 200
+    blocked_delete = admin_client.delete(
+        f"/api/reports/{report_id}/photos/{photo_ids['before']}",
+        headers=headers,
+    )
+    assert blocked_delete.status_code == 409
+    assert len(storage.items) == 2
+
+    reopened = admin_client.post(
+        f"/api/reports/{report_id}/reopen",
+        headers=headers,
+    )
+    assert reopened.status_code == 200
+    deleted = admin_client.delete(
+        f"/api/reports/{report_id}/photos/{photo_ids['before']}",
+        headers=headers,
+    )
+    assert deleted.status_code == 204
+    assert len(storage.items) == 1
+
+    updated = admin_client.get(
+        f"/api/reports/{report_id}",
+        headers=headers,
+    ).json()
+    assert updated["status"] == "draft"
+    assert updated["pairs"][0]["before"] is None
+    assert updated["pairs"][0]["after"]["id"] == photo_ids["after"]
+    assert updated["pairs"][0]["complete"] is False
+
+    missing = admin_client.delete(
+        f"/api/reports/{report_id}/photos/{photo_ids['before']}",
+        headers=headers,
+    )
+    assert missing.status_code == 404
+
+
+def test_patch_report_omitting_location_label_preserves_existing_value(admin_client):
+    register(admin_client, "admin@example.com")
+    token = login(admin_client, "admin@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    client_response = admin_client.post(
+        "/api/clients",
+        headers=headers,
+        json={"name": "Cliente Teste", "phone": "   "},
+    )
+    assert client_response.status_code == 201
+    assert client_response.json()["phone"] is None
+
+    report_response = admin_client.post(
+        "/api/reports",
+        headers=headers,
+        json={
+            "client_id": client_response.json()["id"],
+            "title": "Poda",
+            "description": "Inicial",
+            "location_label": "Área da piscina",
+        },
+    )
+    assert report_response.status_code == 201
+    report_id = report_response.json()["id"]
+
+    partial_update = admin_client.patch(
+        f"/api/reports/{report_id}",
+        headers=headers,
+        json={"title": "Poda atualizada"},
+    )
+    assert partial_update.status_code == 200
+    assert partial_update.json()["title"] == "Poda atualizada"
+    assert partial_update.json()["location_label"] == "Área da piscina"
+
+    clear_location = admin_client.patch(
+        f"/api/reports/{report_id}",
+        headers=headers,
+        json={"location_label": None},
+    )
+    assert clear_location.status_code == 200
+    assert clear_location.json()["location_label"] is None
+
+
+def test_generate_pdf_returns_404_when_photo_file_is_missing(admin_client, monkeypatch):
+    class MissingFileStorage:
+        def save(self, key, content):
+            pass
+
+        def read(self, key):
+            raise FileNotFoundError(key)
+
+        def delete(self, key):
+            pass
+
+    monkeypatch.setattr(api_module, "storage", MissingFileStorage())
+    register(admin_client, "admin@example.com")
+    token = login(admin_client, "admin@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    client_id = admin_client.post(
+        "/api/clients", headers=headers, json={"name": "Cliente"}
+    ).json()["id"]
+    report_id = admin_client.post(
+        "/api/reports",
+        headers=headers,
+        json={"client_id": client_id, "title": "Poda", "description": ""},
+    ).json()["id"]
+    image = BytesIO()
+    Image.new("RGB", (20, 20), "green").save(image, format="JPEG")
+    for stage in ("before", "after"):
+        res = admin_client.post(
+            f"/api/reports/{report_id}/photos",
+            headers=headers,
+            data={"pair_index": "1", "stage": stage},
+            files={"file": (f"{stage}.jpg", image.getvalue(), "image/jpeg")},
+        )
+        assert res.status_code == 201
+
+    pdf_response = admin_client.post(f"/api/reports/{report_id}/pdf", headers=headers)
+    assert pdf_response.status_code == 404
+    assert pdf_response.json()["detail"] == "Arquivo de foto não encontrado."
+
+
+def test_forgot_password_falls_back_to_console_when_email_from_is_missing(
+    admin_client, monkeypatch
+):
+    register(admin_client, "admin@example.com")
+    monkeypatch.setattr(api_module.settings, "resend_api_key", "re_dummy_key")
+    monkeypatch.setattr(api_module.settings, "email_from", "")
+
+    response = admin_client.post(
+        "/api/auth/forgot",
+        json={"email": "admin@example.com"},
+    )
+    assert response.status_code == 200

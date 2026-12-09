@@ -5,7 +5,12 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from app.domain.errors import ForbiddenError, InvalidStateError, ValidationError
+from app.domain.errors import (
+    ForbiddenError,
+    InvalidStateError,
+    NotFoundError,
+    ValidationError,
+)
 
 
 class PhotoStage(StrEnum):
@@ -125,6 +130,13 @@ class ServiceReport:
                 self.photos[index] = photo
                 return existing
         raise ValidationError("Não existe uma foto nesta etapa para substituir.")
+
+    def remove_photo(self, photo_id: UUID, user_id: UUID) -> ReportPhoto:
+        self._assert_editable(user_id)
+        for index, photo in enumerate(self.photos):
+            if photo.id == photo_id:
+                return self.photos.pop(index)
+        raise NotFoundError("Foto não encontrada neste relatório.")
 
     def update_details(
         self,

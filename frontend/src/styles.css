@@ -55,6 +55,7 @@ textarea{resize:vertical;line-height:1.5}.optional{color:#8a958d;font-weight:400
 .photo-tile{border:1px dashed #cbd9ce;background:#f9fbf9;border-radius:10px;min-height:130px;padding:13px;display:flex;flex-direction:column;justify-content:space-between;gap:9px;cursor:pointer}
 .photo-tile input{display:none}.photo-tile.selected{border-style:solid;border-color:#76a984;background:#f1f8f2}
 .photo-tile .photo-preview{height:100px}
+.photo-delete{width:100%;min-height:40px;padding:8px 10px;color:#9c3e2f;background:#fff0ed;border:1px solid #f4d5ce;font-size:12px}
 .photo-caption-field{gap:5px;font-size:11px;color:#526158}.photo-caption-field input{min-width:0;padding:10px;font-size:12px;font-weight:400}
 .photo-caption-display{margin:2px 2px 0;color:#68776e;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
 .photo-stage{font-size:10px;letter-spacing:.12em;font-weight:800;color:#28704b}
@@ -66,7 +67,7 @@ textarea{resize:vertical;line-height:1.5}.optional{color:#8a958d;font-weight:400
 .whatsapp{margin-top:10px;background:#14884a;color:#fff}
 .toast{position:fixed;right:24px;bottom:90px;z-index:5;display:flex;align-items:center;gap:16px;max-width:min(420px,calc(100vw - 32px));background:#e8f4eb;color:#246442;padding:13px 15px;border-radius:12px;box-shadow:0 8px 30px #1a33221c;font-size:13px}.toast.error{background:#fff0ed;color:#9c3e2f}.toast button{border:0;background:transparent;color:inherit;padding:0;display:grid}
 .bottom-nav{display:none}
-.auth-page{min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:28px 20px;background:radial-gradient(ellipse at 50% 12%,#e9f2e9 0,transparent 55%),#f7f9f6}
+.auth-page{min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:76px 20px 28px;background:radial-gradient(ellipse at 50% 12%,#e9f2e9 0,transparent 55%),#f7f9f6}
 .auth-page>.brand-mark{position:absolute;top:30px;left:max(calc((100vw - 1060px)/2),24px)}
 .auth-card{width:min(100%,430px);background:#fff;padding:38px;border:1px solid #e9eee9;border-radius:22px;box-shadow:0 20px 60px #193c250c}
 .auth-card h1{font-size:30px}.auth-card>.muted{font-size:14px;margin-bottom:28px}
@@ -134,7 +135,7 @@ textarea{resize:vertical;line-height:1.5}.optional{color:#8a958d;font-weight:400
 @media(max-width:380px){
   .topbar{padding:0 14px}.content{padding-left:14px;padding-right:14px}
   .brand-mark{gap:7px;font-size:11px;letter-spacing:.04em}.brand-mark.compact{font-size:10px}
-  .auth-page{padding-left:14px;padding-right:14px}.auth-page>.brand-mark{left:14px}
+  .auth-page{padding-left:14px;padding-right:14px;padding-top:64px}.auth-page>.brand-mark{left:14px}
   .auth-card{padding:24px 18px}
   .form-card{padding:15px}.photo-pair{padding:10px}.pair-tiles{gap:7px}.photo-tile{padding:10px}
   .photo-action{font-size:11px}.admin-heading h1{font-size:25px}

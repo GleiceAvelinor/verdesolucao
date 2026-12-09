@@ -58,11 +58,11 @@ export default function AdminPanel({ onBack }: Props) {
     }
   }
 
-  async function approveUser(userId: string) {
-    setApprovingUserId(userId);
+  async function approveUser(targetUserId: string) {
+    setApprovingUserId(targetUserId);
     setError("");
     try {
-      await api.approveAdminUser(userId);
+      await api.approveAdminUser(targetUserId);
       setRefreshKey((key) => key + 1);
     } catch (cause) {
       setError((cause as Error).message);

@@ -23,6 +23,7 @@ from reportlab.platypus import (
 import boto3
 import reportlab
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from app.application.ports import ImageProcessor, PdfGenerator, StorageGateway
 from app.domain.entities import Client, ReportPhoto, ServiceReport
@@ -43,8 +44,10 @@ class LocalStorage(StorageGateway):
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
+        if not key or "\\" in key or ":" in key:
+            raise ValueError("Invalid storage key.")
         safe = PurePosixPath(key)
-        if safe.is_absolute() or ".." in safe.parts:
+        if safe.is_absolute() or ".." in safe.parts or not safe.parts:
             raise ValueError("Invalid storage key.")
         path = (self.root / Path(*safe.parts)).resolve()
         if self.root not in path.parents:
@@ -88,7 +91,13 @@ class S3Storage(StorageGateway):
         self.client.put_object(Bucket=self.bucket, Key=key, Body=content, ContentType="image/jpeg")
 
     def read(self, key: str) -> bytes:
-        response = self.client.get_object(Bucket=self.bucket, Key=key)
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+        except ClientError as error:
+            code = error.response.get("Error", {}).get("Code")
+            if code in {"NoSuchKey", "404"}:
+                raise FileNotFoundError(key) from error
+            raise
         body = response["Body"]
         try:
             return body.read()
@@ -107,11 +116,19 @@ class PillowImageProcessor(ImageProcessor):
                     raise ValidationError("A imagem excede a resolução máxima suportada.")
                 image = ImageOps.exif_transpose(image)
                 image.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
-                image = image.convert("RGB")
+                if image.mode in ("RGBA", "LA") or (
+                    image.mode == "P" and "transparency" in image.info
+                ):
+                    rgba = image.convert("RGBA")
+                    background = Image.new("RGB", rgba.size, (255, 255, 255))
+                    background.paste(rgba, mask=rgba.getchannel("A"))
+                    image = background
+                else:
+                    image = image.convert("RGB")
                 output = BytesIO()
                 image.save(output, format="JPEG", quality=78, optimize=True)
                 return output.getvalue()
-        except (OSError, Image.DecompressionBombError) as error:
+        except (OSError, Image.DecompressionBombError, ValueError, SyntaxError, EOFError) as error:
             raise ValidationError("Arquivo de imagem inválido ou não suportado.") from error
 
 

@@ -60,16 +60,47 @@ const tokenKey = "verde.access-token";
 const apiBase = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 export const getToken = () => localStorage.getItem(tokenKey);
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+let unauthorizedHandler: ((message: string) => void) | null = null;
+export function setUnauthorizedHandler(handler: ((message: string) => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+async function extractErrorMessage(response: Response, fallback: string): Promise<string> {
+  const body = await response.json().catch(() => null);
+  const detail = body?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => (typeof item?.msg === "string" ? item.msg : ""))
+      .filter(Boolean);
+    if (messages.length > 0) return messages.join(" ");
+  }
+  return fallback;
+}
+
+async function authorizedFetch(
+  path: string,
+  init: RequestInit = {},
+  fallbackError = "Não foi possível concluir a solicitação.",
+): Promise<Response> {
   const headers = new Headers(init.headers);
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch(`${apiBase}/api${path}`, { ...init, headers });
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail ?? "Não foi possível concluir a solicitação.");
+    const message = await extractErrorMessage(response, fallbackError);
+    if (response.status === 401 && path !== "/auth/login") {
+      localStorage.removeItem(tokenKey);
+      unauthorizedHandler?.(message);
+    }
+    throw new Error(message);
   }
+  return response;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await authorizedFetch(path, init);
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
@@ -139,22 +170,23 @@ export const api = {
     const query = new URLSearchParams();
     if (filters.user_id) query.set("user_id", filters.user_id);
     if (filters.client_id) query.set("client_id", filters.client_id);
-    const response = await fetch(`${apiBase}/api/admin/reports.csv?${query.toString()}`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      throw new Error(body?.detail ?? "Não foi possível exportar os relatórios.");
-    }
+    const response = await authorizedFetch(
+      `/admin/reports.csv?${query.toString()}`,
+      {},
+      "Não foi possível exportar os relatórios.",
+    );
     return response.blob();
   },
   async photo(reportId: string, photoId: string) {
-    const response = await fetch(`${apiBase}/api/reports/${reportId}/photos/${photoId}`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
-    if (!response.ok) throw new Error("Não foi possível carregar uma foto deste relatório.");
+    const response = await authorizedFetch(
+      `/reports/${reportId}/photos/${photoId}`,
+      {},
+      "Não foi possível carregar uma foto deste relatório.",
+    );
     return response.blob();
   },
+  deletePhoto: (reportId: string, photoId: string) =>
+    request<void>(`/reports/${reportId}/photos/${photoId}`, { method: "DELETE" }),
   upload: async (
     id: string,
     pair_index: number,
@@ -172,14 +204,11 @@ export const api = {
     await request(`/reports/${id}/photos`, { method: "POST", body: form });
   },
   async pdf(id: string) {
-    const response = await fetch(`${apiBase}/api/reports/${id}/pdf`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      throw new Error(body?.detail ?? "Não foi possível gerar o PDF.");
-    }
+    const response = await authorizedFetch(
+      `/reports/${id}/pdf`,
+      { method: "POST" },
+      "Não foi possível gerar o PDF.",
+    );
     return response.blob();
   },
   logout: () => localStorage.removeItem(tokenKey),

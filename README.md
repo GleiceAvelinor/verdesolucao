@@ -30,10 +30,14 @@ backend/
       security.py            # Hash de senha e tokens
       config.py              # Configuração por ambiente
   tests/
-    test_domain.py
-    test_use_cases.py
+    test_account_approval.py
     test_admin_api.py
+    test_config.py
+    test_database_migrations.py
+    test_domain.py
     test_pdf_generator.py
+    test_security.py
+    test_use_cases.py
 frontend/
   src/
     App.tsx                   # Fluxo mobile-first do prestador
@@ -67,8 +71,8 @@ O fluxo normal é **Frontend → API → Caso de uso → Domínio/Portas → Imp
 
 ### Camada de segurança
 
-- **Autenticação e autorização:** senhas são armazenadas com Argon2; tokens JWT separam acesso e recuperação de senha, e as rotas verificam identidade, propriedade dos dados e allowlist administrativa.
-- **API:** CORS aceita somente origens configuradas, métodos `GET`, `POST` e `PATCH`, e headers `Authorization` e `Content-Type`. Credenciais por cookie ficam desativadas porque o frontend usa Bearer token. Respostas `/api` usam `Cache-Control: no-store`; também são enviados headers contra MIME sniffing e clickjacking e uma política restritiva de permissões. HSTS é enviado apenas em produção.
+- **Autenticação e autorização:** senhas são armazenadas com Argon2; tokens JWT separam acesso e recuperação de senha, e as rotas verificam identidade, propriedade dos dados e allowlist administrativa. No frontend, respostas `401` em rotas autenticadas encerram a sessão local e retornam à tela de login.
+- **API:** CORS aceita somente origens configuradas, métodos `GET`, `POST`, `PATCH` e `DELETE`, e headers `Authorization` e `Content-Type`. Credenciais por cookie ficam desativadas porque o frontend usa Bearer token. Respostas `/api` usam `Cache-Control: no-store`; também são enviados headers contra MIME sniffing e clickjacking e uma política restritiva de permissões. HSTS é enviado apenas em produção.
 - **Frontend:** `frontend/vercel.json` aplica CSP, HSTS e headers de segurança. A CSP permite chamadas à API hospedada em `*.onrender.com`; se a API usar domínio próprio, atualize `connect-src`.
 - **Configuração de produção:** `VERDE_FRONTEND_URL` e cada origem de `VERDE_CORS_ORIGINS` devem usar HTTPS explícito. Origens wildcard não são aceitas.
 - **Limite operacional:** não há rate limiting distribuído para login e recuperação. Um limitador apenas em memória perderia estado em reinicializações e divergiria entre instâncias; para reduzir brute-force, configure limites no WAF/edge ou um serviço compartilhado antes de ampliar o tráfego público.
@@ -76,20 +80,20 @@ O fluxo normal é **Frontend → API → Caso de uso → Domínio/Portas → Imp
 ### Fluxos principais
 
 1. **Criar e registrar:** `CreateReportUseCase` salva o relatório como `draft`; `UploadReportPhotoUseCase` valida o proprietário, processa a imagem com Pillow e persiste foto e metadados.
-2. **Concluir:** `GenerateReportPdfUseCase` exige pelo menos um par completo Antes/Depois, gera o PDF A4 e só então persiste o estado `completed`.
-3. **Corrigir:** `POST /api/reports/{report_id}/reopen` devolve um relatório concluído a `draft`. O prestador pode editar título, descrição, local, legendas e substituir fotos; ao gerar o PDF novamente, o relatório volta a `completed`.
+2. **Concluir:** `GenerateReportPdfUseCase` exige pelo menos um par completo Antes/Depois, gera o PDF A4 e só então persiste o estado `completed`. Se algum arquivo de foto estiver ausente no storage, a rota retorna `404`.
+3. **Corrigir:** `POST /api/reports/{report_id}/reopen` devolve um relatório concluído a `draft`. O prestador pode editar título, descrição, local e legendas (inclusive via `PATCH /api/reports/{report_id}` parcial, preservando `location_label` quando omitido), substituir fotos ou removê-las individualmente por `DELETE /api/reports/{report_id}/photos/{photo_id}`. A remoção exige que o relatório esteja em rascunho e que pertença ao usuário autenticado. Ao gerar o PDF novamente, o relatório volta a `completed`.
 4. **Isolamento:** operações de relatório e foto verificam o `user_id` do proprietário antes de ler ou alterar dados.
 
 O backend expõe a API REST em `/api`; em desenvolvimento, o Vite encaminha essas chamadas para o FastAPI. Em produção, o frontend pode ser hospedado na Vercel e a API no Render, com PostgreSQL, storage compatível com S3 e Resend conforme a seção de publicação.
 
 ## Funcionalidades
 
-- Cadastro, login e recuperação de acesso (Resend em produção; token no console local); novos cadastros aguardam autorização antes do primeiro login.
+- Cadastro, login e recuperação de acesso (Resend em produção ou quando `VERDE_RESEND_API_KEY` e `VERDE_EMAIL_FROM` estão definidos; token no console local caso contrário); novos cadastros aguardam autorização antes do primeiro login.
 - Cadastro e seleção de clientes; criação de relatórios em rascunho.
-- Campo Local / Área no relatório e legendas por foto; relatórios concluídos podem ser reabertos para correções e nova geração do PDF.
+- Campo Local / Área no relatório e legendas por foto; fotos podem ser substituídas ou removidas individualmente durante a edição. Relatórios concluídos podem ser reabertos para correções e nova geração do PDF.
 - Upload de fotos por etapa, com comparação Antes/Depois e geração de PDF A4 com a logo oficial.
 - Interface mobile-first; tabelas do painel administrativo se reorganizam em cartões em telas estreitas.
-- Painel administrativo acessível apenas às contas em `VERDE_ADMIN_EMAILS`. Permite autorizar novas contas; os dados de clientes e relatórios permanecem somente para consulta, com filtros e exportação CSV. Fotos e PDFs não são exibidos nem exportados.
+- Painel administrativo acessível apenas às contas em `VERDE_ADMIN_EMAILS` (comparação case-insensitive). Permite autorizar novas contas; os dados de clientes e relatórios permanecem somente para consulta, com filtros e exportação CSV (com neutralização de fórmulas para `=`, `+`, `-`, `@`, `\t` e `\r`). Fotos e PDFs não são exibidos nem exportados.
 
 ## Execução local
 
@@ -144,11 +148,11 @@ O workspace precisa estar em um repositório remoto para o fluxo Git-based do Re
 
 - Um relatório só é concluído quando existe pelo menos um par completo; pares incompletos não entram no PDF. A geração do PDF precede a persistência de `completed`, para não marcar como concluído se a montagem falhar.
 - Novos usuários ficam pendentes até um administrador aprová-los; e-mails da allowlist administrativa são aprovados no cadastro para evitar bloqueio do primeiro administrador. A migração adiciona o estado sem desativar contas existentes.
-- Fotos são processadas individualmente, corrigidas pela orientação EXIF e reduzidas para no máximo 1280×1280 em JPEG.
-- Local / Área e legenda pertencem ao domínio do relatório/foto e são persistidos no banco; migrações adicionam as colunas sem remover os registros existentes.
+- Fotos são processadas individualmente, corrigidas pela orientação EXIF e reduzidas para no máximo 1280×1280 em JPEG (imagens PNG/WebP com canal alfa têm a transparência composta sobre fundo branco). Arquivos corrompidos ou inválidos retornam erro de validação (`422`).
+- Local / Área e legenda pertencem ao domínio do relatório/foto e são persistidos no banco; migrações adicionam as colunas sem remover os registros existentes. Timestamps armazenados sem fuso horário no SQLite são normalizados para UTC na leitura.
 - O PDF A4 usa quadros compactos de proporção preservada, mantendo cada par Antes/Depois junto; o layout é otimizado para pelo menos seis fotos por página com legendas curtas ou médias. Textos longos podem ocupar espaço adicional. O rodapé informa a página atual e o total. A logo oficial é carregada de `backend/app/infrastructure/assets/logo_ji.jpg` e pode ser omitida sem impedir a geração se o arquivo não estiver disponível. A data usa `completed_at`, com fallback para `created_at`.
-- Banco e storage não compartilham transação. No upload, falha de persistência desfaz a transação e tenta remover o arquivo gravado.
-- A recuperação responde de modo neutro para e-mails existentes ou não. O adaptador inicial imprime o token no console para desenvolvimento; substitua-o por um provedor de e-mail antes de uso público. O fluxo `/auth/reset` consome o token.
+- Banco e storage não compartilham transação. No upload, falha de persistência desfaz a transação e tenta remover o arquivo gravado. Na exclusão, o registro é removido do banco antes do arquivo no storage para evitar referências quebradas; se a limpeza do storage falhar, pode restar um arquivo órfão.
+- A recuperação responde de modo neutro para e-mails existentes ou não. O envio via Resend só é ativado quando `VERDE_RESEND_API_KEY` e `VERDE_EMAIL_FROM` estão preenchidos; caso contrário, o adaptador local imprime o token no console para desenvolvimento. O fluxo `/auth/reset` valida o token JWT de recuperação sem aprovar contas pendentes.
 - Para testar a recuperação localmente, copie o token exibido no terminal e abra `http://localhost:5173/?reset_token=<TOKEN>`.
 - O PDF é retornado diretamente para download, sem salvar uma segunda cópia no servidor. WhatsApp abre o compartilhamento e o usuário anexa o PDF baixado.
 

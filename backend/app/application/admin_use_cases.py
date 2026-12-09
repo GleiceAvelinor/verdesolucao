@@ -10,7 +10,7 @@ from app.domain.errors import ForbiddenError, NotFoundError
 class AdminAuthorization:
     def __init__(self, users: UserRepository, admin_emails: frozenset[str]):
         self.users = users
-        self.admin_emails = admin_emails
+        self.admin_emails = frozenset(email.strip().lower() for email in admin_emails if email.strip())
 
     def is_admin(self, user_id: UUID) -> bool:
         user = self.users.get(user_id)

@@ -1,14 +1,20 @@
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
+from app.application.admin_use_cases import AdminAuthorization
 from app.application.use_cases import (
+    CreateClientUseCase,
     CreateReportUseCase,
+    DeleteReportPhotoUseCase,
     GenerateReportPdfUseCase,
     ReopenReportUseCase,
 )
-from app.domain.entities import Client, PhotoStage, ReportPhoto, ServiceReport
-from app.domain.errors import NotFoundError
+from app.domain.entities import Client, PhotoStage, ReportPhoto, ServiceReport, User
+from app.domain.errors import NotFoundError, ValidationError
+from app.infrastructure.media import PillowImageProcessor
 
 
 class FakeClients:
@@ -36,8 +42,22 @@ class FakeReports:
 
 
 class FakeStorage:
+    def __init__(self):
+        self.deleted = []
+
     def read(self, key):
         return b"photo"
+
+    def delete(self, key):
+        self.deleted.append(key)
+
+
+class FakePhotos:
+    def __init__(self):
+        self.deleted = []
+
+    def delete_photo(self, photo_id):
+        self.deleted.append(photo_id)
 
 
 class FakePdfGenerator:
@@ -126,3 +146,61 @@ def test_reopen_report_returns_completed_report_to_draft():
     assert reopened.completed_at is None
     assert reports.saved[-1] is report
     assert uow.committed
+
+
+def test_delete_report_photo_removes_record_and_storage_file():
+    user_id = uuid4()
+    report = ServiceReport.create(user_id, uuid4(), "Serviço", "")
+    photo = ReportPhoto(uuid4(), report.id, 1, PhotoStage.BEFORE, "photos/before.jpg")
+    report.add_photo(photo, user_id)
+    reports = FakeReports()
+    reports.report = report
+    photos = FakePhotos()
+    storage = FakeStorage()
+    uow = FakeUnitOfWork()
+
+    DeleteReportPhotoUseCase(reports, photos, storage, uow).execute(
+        user_id, report.id, photo.id
+    )
+
+    assert report.photos == []
+    assert photos.deleted == [photo.id]
+    assert storage.deleted == [photo.storage_key]
+    assert uow.committed
+
+
+def test_create_client_normalizes_blank_phone_to_none():
+    class RecordingClients:
+        def __init__(self):
+            self.added = []
+
+        def add_client(self, client):
+            self.added.append(client)
+
+    clients = RecordingClients()
+    created = CreateClientUseCase(clients).execute(uuid4(), " Ana ", "   ")
+    assert created.name == "Ana"
+    assert created.phone is None
+
+
+def test_pillow_processor_handles_transparent_png_and_rejects_corrupt_bytes():
+    png = BytesIO()
+    Image.new("RGBA", (20, 20), (0, 128, 0, 0)).save(png, format="PNG")
+    processed = PillowImageProcessor().process(BytesIO(png.getvalue()))
+    with Image.open(BytesIO(processed)) as result:
+        assert result.format == "JPEG"
+        assert result.getpixel((0, 0)) == (255, 255, 255)
+
+    with pytest.raises(ValidationError):
+        PillowImageProcessor().process(BytesIO(b"\x89PNG\r\n\x1a\ncorrupt"))
+
+
+def test_admin_authorization_normalizes_mixed_case_allowlist():
+    user_id = uuid4()
+
+    class SingleUserRepo:
+        def get(self, uid):
+            return User(user_id, "admin@example.com", "hash") if uid == user_id else None
+
+    auth = AdminAuthorization(SingleUserRepo(), frozenset({"Admin@Example.COM"}))
+    assert auth.is_admin(user_id) is True

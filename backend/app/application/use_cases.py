@@ -109,6 +109,9 @@ class ResetPasswordUseCase:
         )
 
 
+_UNSET = object()
+
+
 class CreateClientUseCase:
     def __init__(self, clients: ClientRepository):
         self.clients = clients
@@ -117,7 +120,10 @@ class CreateClientUseCase:
         name = name.strip()
         if not name or len(name) > 120:
             raise ValidationError("O nome deve ter entre 1 e 120 caracteres.")
-        client = Client(uuid4(), user_id, name, phone.strip() if phone else None)
+        normalized_phone = (phone or "").strip() or None
+        if normalized_phone is not None and len(normalized_phone) > 40:
+            raise ValidationError("O telefone deve ter no máximo 40 caracteres.")
+        client = Client(uuid4(), user_id, name, normalized_phone)
         self.clients.add_client(client)
         return client
 
@@ -169,14 +175,15 @@ class UpdateReportDetailsUseCase:
         report_id: UUID,
         title: str | None,
         description: str | None,
-        location_label: str | None,
-        photo_captions: list[tuple[UUID, str | None]],
+        location_label: str | None | object = _UNSET,
+        photo_captions: list[tuple[UUID, str | None]] = (),
     ) -> ServiceReport:
         report = self.reports.get_report_owned(report_id, user_id)
         if report is None:
             raise NotFoundError("Relatório não encontrado.")
         report.update_details(user_id, title, description)
-        report.update_location_label(user_id, location_label)
+        if location_label is not _UNSET:
+            report.update_location_label(user_id, location_label)  # type: ignore[arg-type]
         updated_photos = [
             report.update_photo_caption(user_id, photo_id, caption)
             for photo_id, caption in photo_captions
@@ -280,6 +287,33 @@ class UploadReportPhotoUseCase:
         if replaced_photo:
             self.storage.delete(replaced_photo.storage_key)
         return photo
+
+
+class DeleteReportPhotoUseCase:
+    def __init__(
+        self,
+        reports: ReportRepository,
+        photos: PhotoRepository,
+        storage: StorageGateway,
+        uow: UnitOfWork,
+    ):
+        self.reports = reports
+        self.photos = photos
+        self.storage = storage
+        self.uow = uow
+
+    def execute(self, user_id: UUID, report_id: UUID, photo_id: UUID) -> None:
+        report = self.reports.get_report_owned(report_id, user_id)
+        if report is None:
+            raise NotFoundError("Relatório não encontrado.")
+        photo = report.remove_photo(photo_id, user_id)
+        try:
+            self.photos.delete_photo(photo.id)
+            self.uow.commit()
+        except Exception:
+            self.uow.rollback()
+            raise
+        self.storage.delete(photo.storage_key)
 
 
 class GenerateReportPdfUseCase:

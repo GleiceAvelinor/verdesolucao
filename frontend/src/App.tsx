@@ -1,6 +1,6 @@
-import { ChangeEvent, FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, FileText, LayoutDashboard, Leaf, LogOut, Pencil, Plus, X } from "lucide-react";
-import { api, Client, getToken, Report } from "./api";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, FileText, LayoutDashboard, Leaf, LogOut, Pencil, Plus, Trash2, X } from "lucide-react";
+import { api, Client, getToken, Report, setUnauthorizedHandler } from "./api";
 import AdminPanel from "./AdminPanel";
 
 type Screen = "auth" | "list" | "new" | "detail" | "admin";
@@ -51,8 +51,46 @@ export default function App() {
     setIsAdmin(currentUser.is_admin);
   }
 
+  function resetSessionState() {
+    setClients([]);
+    setIsAdmin(false);
+    setReports([]);
+    setSelected(null);
+    setPhotoUrls({});
+    setClientId("");
+    setTitle("");
+    setDescription("");
+    setLocationLabel("");
+    setNewClientName("");
+    setNewClientPhone("");
+    setPhotos([]);
+    setPhotoCaptions({});
+    setPassword("");
+    setNotice("");
+  }
+
+  function logout() {
+    api.logout();
+    resetSessionState();
+    setEmail("");
+    setError("");
+    setAuthMode("login");
+    setScreen("auth");
+  }
+
+  function goToList() {
+    setSelected(null);
+    setPhotoUrls({});
+    setPhotos([]);
+    setError("");
+    setNotice("");
+    setScreen("list");
+    loadDashboard().catch((e: Error) => setError(e.message));
+  }
+
   function openAdmin() {
     setError("");
+    setNotice("");
     setScreen("admin");
   }
 
@@ -65,46 +103,66 @@ export default function App() {
     setPhotos([]);
     setPhotoCaptions({});
     setError("");
+    setNotice("");
     setScreen("new");
   }
 
   useEffect(() => {
-    if (getToken()) loadDashboard().catch((e: Error) => setError(e.message));
+    setUnauthorizedHandler((message) => {
+      resetSessionState();
+      setAuthMode("login");
+      setScreen("auth");
+      setError(message);
+    });
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   useEffect(() => {
-    if (!selected) {
+    if (getToken() && !resetTokenFromUrl) loadDashboard().catch((e: Error) => setError(e.message));
+  }, []);
+
+  const selectedPhotoIds = useMemo(
+    () =>
+      selected
+        ? [
+            ...new Set(
+              selected.pairs
+                .flatMap((pair) => [pair.before?.id, pair.after?.id])
+                .filter((id): id is string => Boolean(id)),
+            ),
+          ]
+        : [],
+    [selected],
+  );
+  const selectedPhotoIdsKey = selectedPhotoIds.join(",");
+
+  useEffect(() => {
+    if (!selected || selectedPhotoIds.length === 0) {
       setPhotoUrls({});
       return;
     }
     let active = true;
     let activeUrls: string[] = [];
     setPhotoUrls({});
-    const photoIds = [
-      ...new Set(
-        selected.pairs
-          .flatMap((pair) => [pair.before?.id, pair.after?.id])
-          .filter((id): id is string => Boolean(id)),
-      ),
-    ];
-    Promise.allSettled(photoIds.map(async (id) => [id, URL.createObjectURL(await api.photo(selected.id, id))] as const))
+    Promise.allSettled(
+      selectedPhotoIds.map(async (id) => [id, URL.createObjectURL(await api.photo(selected.id, id))] as const),
+    )
       .then((results) => {
         const entries = results.filter(
           (result): result is PromiseFulfilledResult<readonly [string, string]> => result.status === "fulfilled",
         );
-        if (entries.length !== results.length) {
-          entries.forEach(({ value: [, url] }) => URL.revokeObjectURL(url));
-          const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-          if (active && failure) setError((failure.reason as Error).message);
+        const values = entries.map(({ value }) => value);
+        if (!active) {
+          values.forEach(([, url]) => URL.revokeObjectURL(url));
           return;
         }
-        const values = entries.map(({ value }) => value);
-        if (active) {
-          const urls = Object.fromEntries(values);
-          activeUrls = Object.values(urls);
-          setPhotoUrls(urls);
+        const urls = Object.fromEntries(values);
+        activeUrls = Object.values(urls);
+        setPhotoUrls(urls);
+        if (entries.length !== results.length) {
+          const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+          if (failure) setError((failure.reason as Error).message);
         }
-        else values.forEach(([, url]) => URL.revokeObjectURL(url));
       })
       .catch((e: Error) => {
         if (active) setError(e.message);
@@ -113,7 +171,7 @@ export default function App() {
       active = false;
       activeUrls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [selected]);
+  }, [selected?.id, selectedPhotoIdsKey]);
 
   async function submitAuth(event: FormEvent) {
     event.preventDefault();
@@ -137,6 +195,8 @@ export default function App() {
         setAuthMode("login");
       } else {
         await api.login(email, password);
+        setPassword("");
+        setNotice("");
         await loadDashboard();
         setScreen("list");
       }
@@ -168,7 +228,7 @@ export default function App() {
       if (!clientId) throw new Error("Selecione ou cadastre um cliente.");
       const report = await api.createReport(clientId, title, description, locationLabel);
       setSelected(report);
-      setPhotos([]);
+      setPhotos(report.pairs.length === 0 ? [{ pair_index: 1 }] : []);
       setPhotoCaptions(captionsFor(report));
       setLocationLabel(report.location_label ?? "");
       await loadDashboard();
@@ -244,6 +304,7 @@ export default function App() {
 
   async function persistReportDetails() {
     if (!selected || selected.status !== "draft") return;
+    if (!title.trim()) throw new Error("O título do serviço é obrigatório.");
     const savedPhotos = selected.pairs.flatMap((pair) => [
       ...(pair.before
         ? [{
@@ -266,10 +327,11 @@ export default function App() {
       savedPhotos,
     );
     setSelected(updated);
+    setReports((items) => items.map((item) => (item.id === updated.id ? updated : item)));
     setTitle(updated.title);
     setDescription(updated.description);
     setLocationLabel(updated.location_label ?? "");
-    setPhotoCaptions(captionsFor(updated));
+    setPhotoCaptions((prev) => ({ ...prev, ...captionsFor(updated) }));
     return updated;
   }
 
@@ -318,7 +380,11 @@ export default function App() {
   async function sharePdf() {
     if (!selected) return;
     const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(`Olá! Segue o relatório do serviço: ${selected.title}.`)}`;
-    const shareWindow = window.open("", "_blank");
+    const supportsNativeFileShare =
+      typeof navigator.share === "function" &&
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [new File([], "relatorio.pdf", { type: "application/pdf" })] });
+    const shareWindow = supportsNativeFileShare ? null : window.open("", "_blank");
     setLoading(true);
     setError("");
     try {
@@ -328,7 +394,8 @@ export default function App() {
       let nativeShareCompleted = false;
       let nativeShareCancelled = false;
       if (
-        navigator.userActivation?.isActive &&
+        supportsNativeFileShare &&
+        (navigator.userActivation?.isActive ?? true) &&
         navigator.canShare?.({ files: [file] }) &&
         navigator.share
       ) {
@@ -351,6 +418,7 @@ export default function App() {
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         if (shareWindow) shareWindow.location.href = whatsappUrl;
+        else window.open(whatsappUrl, "_blank");
         setNotice("PDF baixado. Anexe o arquivo na conversa do WhatsApp.");
       }
       const fresh = await api.report(selected.id);
@@ -370,12 +438,13 @@ export default function App() {
 
   function openReport(report: Report) {
     setSelected(report);
-    setPhotos([]);
+    setPhotos(report.status === "draft" && report.pairs.length === 0 ? [{ pair_index: 1 }] : []);
     setTitle(report.title);
     setDescription(report.description);
     setLocationLabel(report.location_label ?? "");
     setPhotoCaptions(captionsFor(report));
     setError("");
+    setNotice("");
     setScreen("detail");
   }
 
@@ -390,11 +459,48 @@ export default function App() {
       setDescription(report.description);
       setLocationLabel(report.location_label ?? "");
       setPhotoCaptions(captionsFor(report));
-      setPhotos([]);
+      setPhotos(report.pairs.length === 0 ? [{ pair_index: 1 }] : []);
       setNotice("Relatório reaberto para correção. Gere o PDF novamente para concluir.");
       await loadDashboard();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteSavedPhoto(photoId: string, pairIndex: number, stage: PhotoStage) {
+    if (!selected || selected.status !== "draft") return;
+    const stageLabel = stage === "before" ? "Antes" : "Depois";
+    if (!window.confirm(`Excluir a foto ${stageLabel} da etapa ${pairIndex}?`)) return;
+
+    const reportId = selected.id;
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.deletePhoto(reportId, photoId);
+      const fresh = await api.report(reportId);
+      setSelected(fresh);
+      if (fresh.pairs.length === 0) {
+        setPhotos((items) => (items.length === 0 ? [{ pair_index: 1 }] : items));
+      }
+      setPhotoCaptions((prev) => {
+        const next = { ...prev };
+        delete next[captionKey(pairIndex, stage)];
+        return { ...captionsFor(fresh), ...next };
+      });
+      setNotice("Foto excluída do relatório.");
+      await loadDashboard();
+    } catch (error) {
+      setError((error as Error).message);
+      try {
+        const fresh = await api.report(reportId);
+        setSelected(fresh);
+        setPhotoCaptions((prev) => ({ ...captionsFor(fresh), ...prev }));
+      } catch {
+        // Keep the original delete error visible if refreshing also fails.
+      }
     } finally {
       setLoading(false);
     }
@@ -409,17 +515,29 @@ export default function App() {
   ) => (
     <div className="photo-slot" key={stage}>
       {selected?.status === "draft" ? (
-        <label className={`photo-tile ${file ? "selected" : ""}`}>
-          {file ? null : photo && photoUrls[photo.id] ? (
-            <img className="photo-preview" src={photoUrls[photo.id]} alt={`Etapa ${pairIndex}, ${stage}`} />
-          ) : null}
-          <span className="photo-stage">{stage === "before" ? "ANTES" : "DEPOIS"}</span>
-          <span className="photo-prompt">
-            {file?.name ?? (photo ? "Foto salva — toque para substituir" : "Toque para fotografar")}
-          </span>
-          <span className="photo-action"><Plus size={17} /> {file || photo ? "Trocar foto" : "Adicionar foto"}</span>
-          <input type="file" accept="image/*" capture="environment" onChange={(e) => choosePhoto(pairIndex, stage, e)} />
-        </label>
+        <>
+          <label className={`photo-tile ${file ? "selected" : ""}`}>
+            {file ? null : photo && photoUrls[photo.id] ? (
+              <img className="photo-preview" src={photoUrls[photo.id]} alt={`Etapa ${pairIndex}, ${stage}`} />
+            ) : null}
+            <span className="photo-stage">{stage === "before" ? "ANTES" : "DEPOIS"}</span>
+            <span className="photo-prompt">
+              {file?.name ?? (photo ? "Foto salva — toque para substituir" : "Toque para fotografar")}
+            </span>
+            <span className="photo-action"><Plus size={17} /> {file || photo ? "Trocar foto" : "Adicionar foto"}</span>
+            <input type="file" accept="image/*" capture="environment" onChange={(e) => choosePhoto(pairIndex, stage, e)} />
+          </label>
+          {photo && (
+            <button
+              type="button"
+              className="button secondary photo-delete"
+              disabled={loading}
+              onClick={() => deleteSavedPhoto(photo.id, pairIndex, stage)}
+            >
+              <Trash2 size={16} /> Excluir foto {stage === "before" ? "Antes" : "Depois"}
+            </button>
+          )}
+        </>
       ) : photo ? (
         <div className="saved-tile has-photo">
           {photoUrls[photo.id] ? <img className="photo-preview" src={photoUrls[photo.id]} alt={`Etapa ${pairIndex}, ${stage}`} /> : <Check size={18} />}
@@ -451,6 +569,8 @@ export default function App() {
     }
     setPhotos((items) => [...items, { pair_index: nextIndex }]);
   };
+  const hasPendingPhotos = photos.some((pair) => Boolean(pair.before || pair.after));
+  const hasCompletePair = selected?.pairs.some((pair) => pair.complete) ?? false;
 
   return (
     <main className="app-shell">
@@ -470,9 +590,9 @@ export default function App() {
             {error && <p role="alert" className="auth-error">{error}</p>}
             {notice && <p className="notice">{notice}</p>}
             <div className="auth-links">
-              {authMode === "login" && <button className="text-button" onClick={() => setAuthMode("forgot")}>Esqueci minha senha</button>}
-              {(authMode === "login" || authMode === "register") && <button className="text-button" onClick={() => { setNotice(""); setAuthMode(authMode === "register" ? "login" : "register"); }}>{authMode === "register" ? "Já tenho uma conta" : "Criar uma conta"}</button>}
-              {authMode === "forgot" && <button className="text-button" onClick={() => { setNotice(""); setAuthMode("login"); }}>Voltar ao login</button>}
+              {authMode === "login" && <button className="text-button" onClick={() => { setError(""); setNotice(""); setAuthMode("forgot"); }}>Esqueci minha senha</button>}
+              {(authMode === "login" || authMode === "register") && <button className="text-button" onClick={() => { setError(""); setNotice(""); setAuthMode(authMode === "register" ? "login" : "register"); }}>{authMode === "register" ? "Já tenho uma conta" : "Criar uma conta"}</button>}
+              {authMode === "forgot" && <button className="text-button" onClick={() => { setError(""); setNotice(""); setAuthMode("login"); }}>Voltar ao login</button>}
             </div>
           </div>
           <p className="auth-foot">Seu trabalho bem cuidado, documentado.</p>
@@ -481,7 +601,7 @@ export default function App() {
         <>
           <header className="topbar">
             <div className="brand-mark compact"><Leaf size={21} /><span><b>JI JARDINAGEM & PAISAGISMO </b></span></div>
-            <button className="icon-button" aria-label="Sair" onClick={() => { api.logout(); setIsAdmin(false); setScreen("auth"); }}><LogOut size={19} /></button>
+            <button className="icon-button" aria-label="Sair" onClick={logout}><LogOut size={19} /></button>
           </header>
           <div className="content">
             {screen === "list" && <>
@@ -493,7 +613,7 @@ export default function App() {
                 </button>)}</div>}
             </>}
             {screen === "new" && <section className="form-page">
-              <button className="back-button" onClick={() => setScreen("list")}><ArrowLeft size={17} /> Relatórios</button>
+              <button className="back-button" onClick={goToList}><ArrowLeft size={17} /> Relatórios</button>
               <p className="eyebrow">NOVO SERVIÇO</p><h1>Criar relatório</h1><p className="muted">Preencha os detalhes. Você poderá adicionar fotos em seguida.</p>
               <form className="stack form-card" onSubmit={createReport}>
                 <label>Cliente
@@ -501,7 +621,7 @@ export default function App() {
                     <option value="">Selecione um cliente</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
                   </select>
                 </label>
-                <details className="add-client"><summary><Plus size={16} /> Cadastrar novo cliente</summary><div className="inline-fields"><input placeholder="Nome do cliente" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} /><input placeholder="Telefone (opcional)" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} /><button type="button" className="button secondary" onClick={addClient}>Adicionar</button></div></details>
+                <details className="add-client"><summary><Plus size={16} /> Cadastrar novo cliente</summary><div className="inline-fields"><input placeholder="Nome do cliente" maxLength={120} value={newClientName} onChange={(e) => setNewClientName(e.target.value)} /><input placeholder="Telefone (opcional)" maxLength={40} value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} /><button type="button" className="button secondary" onClick={addClient}>Adicionar</button></div></details>
                 <label>Serviço realizado<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Manutenção do jardim" required maxLength={120} /></label>
                 <label>Local / Área <span className="optional">opcional</span><input value={locationLabel} onChange={(e) => setLocationLabel(e.target.value)} placeholder="Ex.: Jardim frontal, Canteiro lateral, Área da piscina" maxLength={160} /></label>
                 <label>Descrição <span className="optional">opcional</span><textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Descreva brevemente o trabalho realizado..." /></label>
@@ -509,7 +629,7 @@ export default function App() {
               </form>
             </section>}
             {screen === "detail" && selected && <section className="form-page">
-              <button className="back-button" onClick={() => { setSelected(null); setPhotoUrls({}); setScreen("list"); loadDashboard().catch((e: Error) => setError(e.message)); }}><ArrowLeft size={17} /> Relatórios</button>
+              <button className="back-button" onClick={goToList}><ArrowLeft size={17} /> Relatórios</button>
               <div className="detail-heading"><div><p className="eyebrow">{clientName(selected.client_id)}</p>
                 {selected.status === "draft" ? (
                   <div className="stack detail-edit-fields">
@@ -536,14 +656,14 @@ export default function App() {
                 </div>)}
               </div>
               {selected.status === "draft" && <div className="photo-actions"><button className="button secondary" onClick={addPhotoPair}><Plus size={17} /> Adicionar etapa</button><button className="button secondary" onClick={saveReportDetails} disabled={loading}>Salvar alterações</button><button className="button primary" onClick={uploadAndRefresh} disabled={loading || !photos.some((p) => p.before || p.after)}>{loading ? "Salvando..." : "Salvar fotos"} <Check size={17} /></button></div>}
-              <div className="pdf-panel"><div className="pdf-icon"><FileText /></div><div><strong>{selected.status === "completed" ? "Relatório concluído" : "Pronto para gerar o PDF?"}</strong><p>{selected.status === "completed" ? "Seu PDF está pronto para baixar ou compartilhar." : photos.some((pair) => pair.before || pair.after) ? "Salve as fotos selecionadas antes de gerar o PDF." : "É necessário pelo menos um par completo de fotos."}</p></div><button className="button primary" onClick={downloadPdf} disabled={loading || (selected.status === "draft" && photos.some((pair) => pair.before || pair.after))}>{loading ? "Gerando..." : selected.status === "completed" ? "Baixar PDF" : "Gerar PDF"} <ArrowRight size={17} /></button></div>
+              <div className="pdf-panel"><div className="pdf-icon"><FileText /></div><div><strong>{selected.status === "completed" ? "Relatório concluído" : "Pronto para gerar o PDF?"}</strong><p>{selected.status === "completed" ? "Seu PDF está pronto para baixar ou compartilhar." : hasPendingPhotos ? "Salve as fotos selecionadas antes de gerar o PDF." : hasCompletePair ? "Seu relatório tem pares completos e pode ser gerado." : "É necessário pelo menos um par completo de fotos."}</p></div><button className="button primary" onClick={downloadPdf} disabled={loading || (selected.status === "draft" && (hasPendingPhotos || !hasCompletePair))}>{loading ? "Gerando..." : selected.status === "completed" ? "Baixar PDF" : "Gerar PDF"} <ArrowRight size={17} /></button></div>
               {selected.status === "completed" && <button className="button whatsapp full" onClick={sharePdf} disabled={loading}>Compartilhar PDF pelo WhatsApp</button>}
             </section>}
-            {screen === "admin" && isAdmin && <AdminPanel onBack={() => { setScreen("list"); loadDashboard().catch((e: Error) => setError(e.message)); }} />}
+            {screen === "admin" && isAdmin && <AdminPanel onBack={goToList} />}
             {error && <div role="alert" className="toast error">{error}<button onClick={() => setError("")}><X size={16} /></button></div>}
             {notice && <div role="status" className="toast">{notice}<button onClick={() => setNotice("")}><X size={16} /></button></div>}
           </div>
-          <nav className="bottom-nav"><button onClick={() => setScreen("list")} className={screen === "list" ? "active" : ""}><FileText size={20} />Relatórios</button><button onClick={startNewReport} className={screen === "new" ? "active" : ""}><Plus size={20} />Novo</button>{isAdmin && <button onClick={openAdmin} className={screen === "admin" ? "active" : ""}><LayoutDashboard size={20} />Admin</button>}</nav>
+          <nav className="bottom-nav"><button onClick={goToList} className={screen === "list" ? "active" : ""}><FileText size={20} />Relatórios</button><button onClick={startNewReport} className={screen === "new" ? "active" : ""}><Plus size={20} />Novo</button>{isAdmin && <button onClick={openAdmin} className={screen === "admin" ? "active" : ""}><LayoutDashboard size={20} />Admin</button>}</nav>
         </>
       )}
     </main>
