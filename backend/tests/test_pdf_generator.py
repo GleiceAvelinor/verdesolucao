@@ -163,3 +163,32 @@ def test_pdf_fits_at_least_six_photos_on_each_page(monkeypatch):
     photo_counts_by_page = Counter(page_numbers)
     assert photo_counts_by_page
     assert all(count >= 6 for count in photo_counts_by_page.values())
+
+
+def test_pdf_renders_gallery_portrait_and_landscape_photos_inserted_out_of_order():
+    user_id = uuid4()
+    client = Client(uuid4(), user_id, "Cliente Galeria")
+    report = ServiceReport.create(user_id, client.id, "Poda e limpeza", "")
+
+    photos = {
+        "2-after.jpg": _jpeg_bytes("blue", (1600, 900)),
+        "1-before.jpg": _jpeg_bytes("red", (600, 1200)),
+        "1-after.jpg": _jpeg_bytes("green", (900, 900)),
+        "2-before.jpg": _jpeg_bytes("yellow", (1200, 600)),
+    }
+    report.add_photo(ReportPhoto(uuid4(), report.id, 2, PhotoStage.AFTER, "2-after.jpg"), user_id)
+    report.add_photo(ReportPhoto(uuid4(), report.id, 1, PhotoStage.BEFORE, "1-before.jpg"), user_id)
+    report.add_photo(ReportPhoto(uuid4(), report.id, 1, PhotoStage.AFTER, "1-after.jpg"), user_id)
+    report.add_photo(ReportPhoto(uuid4(), report.id, 2, PhotoStage.BEFORE, "2-before.jpg"), user_id)
+    report.complete(user_id)
+
+    read_keys: list[str] = []
+
+    def read_photo(key: str) -> bytes:
+        read_keys.append(key)
+        return photos[key]
+
+    pdf = ReportLabPdfGenerator().generate(report, client, read_photo)
+
+    assert pdf.startswith(b"%PDF-")
+    assert read_keys == ["1-before.jpg", "1-after.jpg", "2-before.jpg", "2-after.jpg"]

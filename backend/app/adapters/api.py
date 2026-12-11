@@ -416,7 +416,13 @@ def upload_photo(
     replace_existing: Annotated[bool, Form()] = False,
 ):
     content_type = (file.content_type or "").split(";")[0].strip().lower()
-    if content_type not in {"image/jpeg", "image/jpg", "image/png", "image/webp"}:
+    filename = (file.filename or "").lower()
+    if content_type in {"image/heic", "image/heif"} or filename.endswith((".heic", ".heif")):
+        raise HTTPException(
+            status_code=415,
+            detail="Formato HEIC/HEIF não é suportado. Envie uma imagem JPEG, PNG ou WebP.",
+        )
+    if content_type not in {"", "application/octet-stream", "image/jpeg", "image/jpg", "image/png", "image/webp"}:
         raise HTTPException(status_code=415, detail="Envie uma imagem JPEG, PNG ou WebP.")
     content = file.file.read(12 * 1024 * 1024 + 1)
     if len(content) > 12 * 1024 * 1024:

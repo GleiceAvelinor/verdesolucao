@@ -7,6 +7,24 @@ type Screen = "auth" | "list" | "new" | "detail" | "admin";
 type PhotoSelection = { pair_index: number; before?: File; after?: File };
 type PhotoStage = "before" | "after";
 
+const MAX_PHOTO_BYTES = 12 * 1024 * 1024;
+const isHeicFile = (file: File) =>
+  file.type === "image/heic" ||
+  file.type === "image/heif" ||
+  /\.(heic|heif)$/i.test(file.name);
+
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 const captionKey = (pairIndex: number, stage: PhotoStage) => `${pairIndex}:${stage}`;
 const captionsFor = (report: Report) =>
   Object.fromEntries(
@@ -35,6 +53,7 @@ export default function App() {
   const [newClientName, setNewClientName] = useState("");
   const [newClientPhone, setNewClientPhone] = useState("");
   const [photos, setPhotos] = useState<PhotoSelection[]>([]);
+  const [pendingPhotoUrls, setPendingPhotoUrls] = useState<Record<string, string>>({});
   const [photoCaptions, setPhotoCaptions] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -173,6 +192,19 @@ export default function App() {
     };
   }, [selected?.id, selectedPhotoIdsKey]);
 
+  useEffect(() => {
+    const entries: Array<[string, string]> = [];
+    for (const pair of photos) {
+      if (pair.before) entries.push([captionKey(pair.pair_index, "before"), URL.createObjectURL(pair.before)]);
+      if (pair.after) entries.push([captionKey(pair.pair_index, "after"), URL.createObjectURL(pair.after)]);
+    }
+    const urls = Object.fromEntries(entries);
+    setPendingPhotoUrls(urls);
+    return () => {
+      entries.forEach(([, url]) => URL.revokeObjectURL(url));
+    };
+  }, [photos]);
+
   async function submitAuth(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -242,13 +274,22 @@ export default function App() {
 
   function choosePhoto(pair_index: number, stage: "before" | "after", event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
+    if (isHeicFile(file)) {
+      setError("Formato HEIC/HEIF não é suportado. Selecione ou converta a foto para JPEG, PNG ou WebP.");
+      return;
+    }
+    if (file.size > MAX_PHOTO_BYTES) {
+      setError("A imagem selecionada excede o limite de 12 MB.");
+      return;
+    }
+    setError("");
     setPhotos((items) => {
       const current = items.find((item) => item.pair_index === pair_index);
       if (current) return items.map((item) => item.pair_index === pair_index ? { ...item, [stage]: file } : item);
       return [...items, { pair_index, [stage]: file }];
     });
-    event.target.value = "";
   }
 
   async function uploadAndRefresh() {
@@ -356,12 +397,7 @@ export default function App() {
     try {
       await persistReportDetails();
       const blob = await api.pdf(selected.id);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `relatorio-${selected.id}.pdf`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      triggerBlobDownload(blob, `relatorio-${selected.id}.pdf`);
       const fresh = await api.report(selected.id);
       setSelected(fresh);
       setTitle(fresh.title);
@@ -411,12 +447,7 @@ export default function App() {
       if (nativeShareCompleted || nativeShareCancelled) {
         shareWindow?.close();
       } else {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = file.name;
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        triggerBlobDownload(blob, file.name);
         if (shareWindow) shareWindow.location.href = whatsappUrl;
         else window.open(whatsappUrl, "_blank");
         setNotice("PDF baixado. Anexe o arquivo na conversa do WhatsApp.");
@@ -517,15 +548,17 @@ export default function App() {
       {selected?.status === "draft" ? (
         <>
           <label className={`photo-tile ${file ? "selected" : ""}`}>
-            {file ? null : photo && photoUrls[photo.id] ? (
+            {file && pendingPhotoUrls[captionKey(pairIndex, stage)] ? (
+              <img className="photo-preview" src={pendingPhotoUrls[captionKey(pairIndex, stage)]} alt={`Prévia da etapa ${pairIndex}, ${stage}`} />
+            ) : !file && photo && photoUrls[photo.id] ? (
               <img className="photo-preview" src={photoUrls[photo.id]} alt={`Etapa ${pairIndex}, ${stage}`} />
             ) : null}
             <span className="photo-stage">{stage === "before" ? "ANTES" : "DEPOIS"}</span>
             <span className="photo-prompt">
-              {file?.name ?? (photo ? "Foto salva — toque para substituir" : "Toque para fotografar")}
+              {file?.name ?? (photo ? "Foto salva — toque para substituir" : "Toque para escolher ou fotografar")}
             </span>
             <span className="photo-action"><Plus size={17} /> {file || photo ? "Trocar foto" : "Adicionar foto"}</span>
-            <input type="file" accept="image/*" capture="environment" onChange={(e) => choosePhoto(pairIndex, stage, e)} />
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/*" onChange={(e) => choosePhoto(pairIndex, stage, e)} />
           </label>
           {photo && (
             <button

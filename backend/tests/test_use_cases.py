@@ -11,6 +11,7 @@ from app.application.use_cases import (
     DeleteReportPhotoUseCase,
     GenerateReportPdfUseCase,
     ReopenReportUseCase,
+    UploadReportPhotoUseCase,
 )
 from app.domain.entities import Client, PhotoStage, ReportPhoto, ServiceReport, User
 from app.domain.errors import NotFoundError, ValidationError
@@ -204,3 +205,74 @@ def test_admin_authorization_normalizes_mixed_case_allowlist():
 
     auth = AdminAuthorization(SingleUserRepo(), frozenset({"Admin@Example.COM"}))
     assert auth.is_admin(user_id) is True
+
+
+def test_gallery_out_of_order_upload_resizes_and_pairs_after_reopen():
+    user_id = uuid4()
+    client = Client(uuid4(), user_id, "Cliente Galeria")
+    report = ServiceReport.create(user_id, client.id, "Paisagismo", "Galeria")
+    reports = FakeReports()
+    reports.report = report
+
+    class MemoryPhotos:
+        def __init__(self):
+            self.items = {}
+
+        def add_photo(self, photo):
+            self.items[photo.id] = photo
+
+        def delete_photo(self, photo_id):
+            self.items.pop(photo_id, None)
+
+    class MemoryStorage:
+        def __init__(self):
+            self.items = {}
+
+        def save(self, key, content):
+            self.items[key] = content
+
+        def read(self, key):
+            return self.items[key]
+
+        def delete(self, key):
+            self.items.pop(key, None)
+
+    photos = MemoryPhotos()
+    storage = MemoryStorage()
+    uow = FakeUnitOfWork()
+    upload = UploadReportPhotoUseCase(
+        reports, photos, storage, PillowImageProcessor(), uow
+    )
+
+    def image_bytes(size: tuple[int, int], fmt: str = "JPEG") -> BytesIO:
+        buf = BytesIO()
+        Image.new("RGB", size, "green").save(buf, format=fmt)
+        buf.seek(0)
+        return buf
+
+    # Upload out of order: pair 2 after, pair 1 after, pair 1 before, pair 2 before
+    upload.execute(user_id, report.id, 2, PhotoStage.AFTER, image_bytes((2000, 1000)))
+    upload.execute(user_id, report.id, 1, PhotoStage.AFTER, image_bytes((1000, 2000), "PNG"))
+    upload.execute(user_id, report.id, 1, PhotoStage.BEFORE, image_bytes((800, 600)))
+    upload.execute(user_id, report.id, 2, PhotoStage.BEFORE, image_bytes((600, 800)))
+
+    assert [pair.pair_index for pair in report.pairs] == [1, 2]
+    assert all(pair.is_complete for pair in report.pairs)
+    for key, raw in storage.items.items():
+        with Image.open(BytesIO(raw)) as saved:
+            assert saved.format == "JPEG"
+            assert max(saved.size) <= 1280
+
+    report.complete(user_id)
+    ReopenReportUseCase(reports, uow).execute(user_id, report.id)
+    replaced = upload.execute(
+        user_id,
+        report.id,
+        1,
+        PhotoStage.BEFORE,
+        image_bytes((1600, 900)),
+        caption="Substituída da galeria",
+        replace_existing=True,
+    )
+    assert report.pairs[0].before == replaced
+    assert replaced.caption == "Substituída da galeria"

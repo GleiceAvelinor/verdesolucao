@@ -87,7 +87,12 @@ async function authorizedFetch(
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
-  const response = await fetch(`${apiBase}/api${path}`, { ...init, headers });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase}/api${path}`, { ...init, headers });
+  } catch {
+    throw new Error("Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.");
+  }
   if (!response.ok) {
     const message = await extractErrorMessage(response, fallbackError);
     if (response.status === 401 && path !== "/auth/login") {
