@@ -273,8 +273,10 @@ class UploadReportPhotoUseCase:
         if not replace_existing:
             report.add_photo(photo, user_id)
         content = self.image_processor.process(source)
+        saved_in_storage = False
         try:
             self.storage.save(photo.storage_key, content)
+            saved_in_storage = True
             if replaced_photo:
                 self.photos.delete_photo(replaced_photo.id)
             self.photos.add_photo(photo)
@@ -282,7 +284,11 @@ class UploadReportPhotoUseCase:
             self.uow.commit()
         except Exception:
             self.uow.rollback()
-            self.storage.delete(photo.storage_key)
+            if saved_in_storage:
+                try:
+                    self.storage.delete(photo.storage_key)
+                except Exception:
+                    pass
             raise
         if replaced_photo:
             self.storage.delete(replaced_photo.storage_key)

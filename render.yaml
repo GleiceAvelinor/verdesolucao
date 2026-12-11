@@ -20,6 +20,8 @@ services:
         generateValue: true
       - key: VERDE_STORAGE_ENDPOINT
         sync: false
+      - key: VERDE_STORAGE_REGION
+        sync: false
       - key: VERDE_STORAGE_ACCESS_KEY
         sync: false
       - key: VERDE_STORAGE_SECRET_KEY
