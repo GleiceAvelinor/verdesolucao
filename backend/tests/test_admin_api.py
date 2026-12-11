@@ -590,3 +590,45 @@ def test_forgot_password_falls_back_to_console_when_email_from_is_missing(
         json={"email": "admin@example.com"},
     )
     assert response.status_code == 200
+
+
+def test_unhandled_storage_error_preserves_cors_headers(admin_client, monkeypatch):
+    class BrokenStorage:
+        def save(self, key, content):
+            raise RuntimeError("S3 failure")
+
+        def read(self, key):
+            raise RuntimeError("S3 failure")
+
+        def delete(self, key):
+            pass
+
+    monkeypatch.setattr(api_module, "storage", BrokenStorage())
+    register(admin_client, "admin@example.com")
+    token = login(admin_client, "admin@example.com")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Origin": api_module.settings.cors_origin_allowlist[0],
+    }
+    client_id = admin_client.post(
+        "/api/clients", headers=headers, json={"name": "Cliente"}
+    ).json()["id"]
+    report_id = admin_client.post(
+        "/api/reports",
+        headers=headers,
+        json={"client_id": client_id, "title": "Poda", "description": ""},
+    ).json()["id"]
+    image = BytesIO()
+    Image.new("RGB", (20, 20), "green").save(image, format="JPEG")
+
+    response = admin_client.post(
+        f"/api/reports/{report_id}/photos",
+        headers=headers,
+        data={"pair_index": "1", "stage": "before"},
+        files={"file": ("before.jpg", image.getvalue(), "image/jpeg")},
+    )
+    assert response.status_code == 500
+    assert response.headers["Access-Control-Allow-Origin"] == (
+        api_module.settings.cors_origin_allowlist[0]
+    )
+    assert response.json()["detail"] == "Erro interno no servidor ao processar a solicitação."

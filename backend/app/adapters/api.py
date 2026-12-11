@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import csv
+import logging
 from datetime import datetime
 from io import StringIO
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
@@ -52,7 +53,40 @@ from app.infrastructure.repositories import Repositories
 from app.infrastructure.security import security, tokens
 
 initialize_database()
+logger = logging.getLogger(__name__)
 app = FastAPI(title="AVEROTech Soluções — Relatórios de Campo", version="0.1.0")
+
+
+class InternalErrorMiddleware:
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.asgi_app(scope, receive, send)
+            return
+        response_started = False
+
+        async def send_wrapper(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.asgi_app(scope, receive, send_wrapper)
+        except Exception as exc:
+            logger.exception("Unhandled error on %s %s", scope.get("method"), scope.get("path"), exc_info=exc)
+            if response_started:
+                raise
+            response = JSONResponse(
+                status_code=500,
+                content={"detail": "Erro interno no servidor ao processar a solicitação."},
+            )
+            await response(scope, receive, send)
+
+
+app.add_middleware(InternalErrorMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.cors_origin_allowlist),
